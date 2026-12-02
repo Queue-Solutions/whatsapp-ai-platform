@@ -98,7 +98,7 @@ export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: Aut
   useEffect(() => {
     async function complete() {
       const current = attempt.current;
-      if (!current?.code || !current.wabaId || current.submitting || !db) return;
+      if (!current?.code || current.submitting || !db) return;
       current.submitting = true;
       clearTimeout(current.timer);
       setStatus('Verifying the account and completing the webhook connection…');
@@ -141,10 +141,14 @@ export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: Aut
         attempt.current.wabaId = message.data.waba_id;
         attempt.current.phoneNumberId = message.data.phone_number_id;
         void complete();
-      } else if (message.event === 'FINISH' || message.event === 'ERROR' || message.event === 'CANCEL') {
+      } else if (message.event === 'FINISH') {
+        // Existing own-business authorizations may omit session IDs. The server resolves
+        // the configured account and requires live Cloud API coexistence evidence.
+        void complete();
+      } else if (message.event === 'ERROR' || message.event === 'CANCEL') {
         clearTimeout(attempt.current.timer);
         attempt.current = null; setBusy(false);
-        setError(message.event === 'FINISH' ? 'Meta did not confirm Business app coexistence. Standard number registration is not supported here.' : 'Meta setup was cancelled or failed. Connection status has not been verified.');
+        setError('Meta setup was cancelled or failed. Connection status has not been verified.');
       }
     }
     // The login callback and session event may arrive in either order.
@@ -163,14 +167,14 @@ export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: Aut
     if (!window.FB || !sdkReady || busy) return;
     const current: NonNullable<typeof attempt.current> = {};
     attempt.current = current;
-    current.timer = setTimeout(() => { if (attempt.current === current && !current.submitting) { attempt.current = null; setBusy(false); setError('Meta did not return both authorization and coexistence confirmation. Setup is not verified.'); } }, 180000);
+    current.timer = setTimeout(() => { if (attempt.current === current && !current.submitting) { attempt.current = null; setBusy(false); setError('Meta did not return authorization. Setup is not verified.'); } }, 180000);
     setBusy(true); setError('');
     setStatus('Complete the steps in Meta’s secure window. Choose the existing IRAM business and number.');
     window.FB.login(response => {
       if (attempt.current !== current) return;
       if (response.authResponse?.code) {
         current.code = response.authResponse.code;
-        setStatus('Meta authorization received. Waiting for coexistence confirmation…');
+        setStatus('Meta authorization received. Checking the existing account on the server…');
         window.dispatchEvent(new Event('whatsapp-authorization-ready'));
       } else {
         clearTimeout(current.timer); attempt.current = null;

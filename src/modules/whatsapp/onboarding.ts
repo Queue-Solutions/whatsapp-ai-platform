@@ -3,7 +3,7 @@ import type { WhatsAppConnection } from '@/config/whatsapp-connections';
 
 export const onboardingInput = z.object({
   code: z.string().min(10).max(4096),
-  wabaId: z.string().regex(/^\d+$/),
+  wabaId: z.string().regex(/^\d+$/).optional(),
   phoneNumberId: z.string().regex(/^\d+$/).optional(),
 }).strict();
 export type OnboardingConfig = {
@@ -20,7 +20,7 @@ export async function completeOnboarding(
   input: z.infer<typeof onboardingInput>, config: OnboardingConfig, fetcher: typeof fetch = fetch,
 ) {
   const { connection: c } = config;
-  if (input.wabaId !== config.wabaId || (input.phoneNumberId && input.phoneNumberId !== c.phoneNumberId)) {
+  if ((input.wabaId && input.wabaId !== config.wabaId) || (input.phoneNumberId && input.phoneNumberId !== c.phoneNumberId)) {
     throw new OnboardingError('wrong_account');
   }
   const base = `https://graph.facebook.com/${c.graphVersion}`;

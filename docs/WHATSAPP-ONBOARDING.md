@@ -1,6 +1,6 @@
 # Completing the existing pilot setup
 
-The browser must return both a code and `FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` with a Messaging account ID. A generic FINISH event is not evidence of coexistence. The authenticated server endpoint exchanges the code, checks the server-configured phone/account, checks Cloud API coexistence, and re-verifies the scoped callback. No number registration, migration, deletion, history import, message send, or permission-review submission occurs.
+A new coexistence signup normally returns a code and `FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` with a Messaging account ID. Existing own-business authorization may return only the code. Neither a code nor any browser FINISH event proves coexistence: the server resolves the configured account independently and requires live Meta evidence. If session IDs are returned, they must match that configured account. The authenticated server endpoint exchanges the code, checks the server-configured phone/account, checks Cloud API coexistence, and re-verifies the scoped callback. No number registration, migration, deletion, history import, message send, or permission-review submission occurs.
 
 ## Deployment configuration
 

@@ -31,6 +31,11 @@ describe('existing-pilot coexistence completion', () => {
     expect(JSON.stringify(result)).not.toMatch(/token|private/);
     expect(fetcher.mock.calls.some(([url]) => String(url).includes('/register'))).toBe(false);
   });
+  it('supports authorization-only recovery without trusting browser asset IDs', async () => {
+    const fetcher = provider(responses());
+    await expect(completeOnboarding({ code: input.code }, config, fetcher)).resolves.toEqual({ setupVerified: true, liveDeliveryVerified: false });
+    expect(fetcher.mock.calls[1][0]).toContain('/123/phone_numbers');
+  });
   it('rejects a different tenant account before exchanging any code', async () => {
     const fetcher = provider([]);
     await expect(completeOnboarding({ ...input, wabaId: '999' }, config, fetcher)).rejects.toMatchObject({ code: 'wrong_account' });
