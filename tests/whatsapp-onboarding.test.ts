@@ -34,6 +34,11 @@ describe('existing-pilot coexistence completion', () => {
     expect(JSON.stringify(result)).not.toMatch(/token|private/);
     expect(fetcher.mock.calls.some(([url]) => String(url).includes('/register'))).toBe(false);
   });
+  it('binds a fixed redirect identically in the token exchange', async () => {
+    const fetcher = provider(responses());
+    await completeOnboarding(input, { ...config, redirectUri: 'https://example.com/api/dashboard/whatsapp-onboarding/callback' }, fetcher);
+    expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get('redirect_uri')).toBe('https://example.com/api/dashboard/whatsapp-onboarding/callback');
+  });
   it('supports authorization-only recovery without trusting browser asset IDs', async () => {
     const fetcher = provider(responses());
     await expect(completeOnboarding({ code: input.code }, config, fetcher)).resolves.toEqual({ setupVerified: true, liveDeliveryVerified: false });

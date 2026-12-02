@@ -24,3 +24,7 @@ References:
 - https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users/
 - https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider
 - https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/version-4
+
+## Fixed OAuth redirect
+
+The recovery UI now starts a server-authorized Facebook Login dialog with the fixed production redirect `/api/dashboard/whatsapp-onboarding/callback`. Add the exact HTTPS production URL to Meta Facebook Login for Business > Settings > Valid OAuth Redirect URIs. Do not disable strict redirect checking or add wildcards. The start endpoint authenticates a configured-tenant admin and sets a signed HttpOnly Secure ten-minute state cookie. The callback verifies state, rechecks current membership, exchanges the single-use code with the exact same redirect URI, and runs the existing account checks. Only a safe result is posted to the opener; authorization codes and tokens are never rendered or logged by application code. No extra scopes are requested.

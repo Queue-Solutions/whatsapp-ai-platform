@@ -10,6 +10,7 @@ export type OnboardingConfig = {
   connection: WhatsAppConnection;
   wabaId: string;
   callbackUrl: string;
+  redirectUri?: string;
 };
 export class OnboardingError extends Error {
   constructor(public readonly code: string, public readonly status = 409) { super(code); }
@@ -38,7 +39,7 @@ export async function completeOnboarding(
   }
   let businessToken: string;
   try {
-    const query = new URLSearchParams({ client_id: c.appId!, client_secret: c.appSecret, code: input.code, redirect_uri: '' });
+    const query = new URLSearchParams({ client_id: c.appId!, client_secret: c.appSecret, code: input.code, redirect_uri: config.redirectUri ?? '' });
     const response = await fetcher(`${base}/oauth/access_token?${query}`, {
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
     });
