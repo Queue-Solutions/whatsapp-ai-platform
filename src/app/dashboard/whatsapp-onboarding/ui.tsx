@@ -1,17 +1,17 @@
 'use client';
 
 import { createClient } from '@supabase/supabase-js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KnowledgeEditor, type Membership } from '@/modules/admin/knowledge-editor';
 import '../dashboard.css';
 
 type AuthConfig = { url: string; key: string } | null;
-type MetaConfig = { appId: string; configurationId: string };
+type MetaConfig = { appId: string; configurationId: string; graphVersion: string; tenantId: string; serverReady: boolean };
 type FacebookLoginResponse = { status?: string; authResponse?: { code?: string } };
 type EmbeddedSignupEvent = {
   type?: string;
   event?: string;
-  data?: { error_message?: string };
+  data?: { error_message?: string; waba_id?: string; phone_number_id?: string };
 };
 
 declare global {
@@ -48,14 +48,15 @@ function parseEvent(value: unknown): EmbeddedSignupEvent | null {
 export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: AuthConfig; metaConfig: MetaConfig }) {
   const db = useMemo(() => authConfig ? createClient(authConfig.url, authConfig.key) : null, [authConfig]);
   const editor = useMemo(() => db ? new KnowledgeEditor(db) : null, [db]);
+  const attempt = useRef<{ code?: string; wabaId?: string; phoneNumberId?: string; submitting?: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
   const [checking, setChecking] = useState(!!db);
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [sdkReady, setSdkReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('Ready to authorize IRAM coexistence.');
   const [error, setError] = useState('');
-  const configured = /^\d+$/.test(metaConfig.appId) && /^\d+$/.test(metaConfig.configurationId);
-  const canManage = memberships.some(row => ['owner', 'admin'].includes(row.role));
+  const configured = /^\d+$/.test(metaConfig.appId) && /^\d+$/.test(metaConfig.configurationId) && metaConfig.serverReady;
+  const canManage = memberships.some(row => row.tenant_id === metaConfig.tenantId && ['owner', 'admin'].includes(row.role));
 
   useEffect(() => {
     if (!db || !editor) return;
@@ -74,11 +75,15 @@ export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: Aut
     if (!configured || !canManage) return;
     const initialize = () => {
       if (!window.FB) return;
-      window.FB.init({ appId: metaConfig.appId, cookie: true, xfbml: false, version: 'v26.0' });
+      window.FB.init({ appId: metaConfig.appId, cookie: true, xfbml: false, version: metaConfig.graphVersion });
       setSdkReady(true);
     };
     const existing = document.getElementById('facebook-jssdk');
-    if (existing) { initialize(); return; }
+    if (existing) {
+      initialize();
+      existing.addEventListener('load', initialize);
+      return () => existing.removeEventListener('load', initialize);
+    }
     const script = document.createElement('script');
     script.id = 'facebook-jssdk';
     script.async = true;
@@ -88,36 +93,88 @@ export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: Aut
     script.onload = initialize;
     script.onerror = () => setError('Meta setup could not load. Refresh and try again.');
     document.head.appendChild(script);
-  }, [canManage, configured, metaConfig.appId]);
+  }, [canManage, configured, metaConfig.appId, metaConfig.graphVersion]);
 
   useEffect(() => {
+    async function complete() {
+      const current = attempt.current;
+      if (!current?.code || !current.wabaId || current.submitting || !db) return;
+      current.submitting = true;
+      clearTimeout(current.timer);
+      setStatus('Verifying the account and completing the webhook connection…');
+      try {
+        const { data } = await db.auth.getSession();
+        if (!data.session) throw new Error('sign_in_required');
+        const response = await fetch('/api/dashboard/whatsapp-onboarding', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session.access_token}` },
+          body: JSON.stringify({ code: current.code, wabaId: current.wabaId, phoneNumberId: current.phoneNumberId }),
+          signal: AbortSignal.timeout(60000),
+        });
+        current.code = undefined;
+        const result = await response.json();
+        if (!response.ok || result.setupVerified !== true) {
+          const messages: Record<string, string> = {
+            coexistence_not_ready: 'Meta has not activated Cloud API coexistence for this number. No registration or migration was attempted.',
+            wrong_account: 'Meta returned a different account or number. Choose the existing IRAM account.',
+            callback_conflict: 'An existing callback differs from this deployment. It was preserved; the configuration needs review.',
+            authorization_exchange_failed: 'Meta authorization could not be exchanged. Restart setup for a fresh authorization code.',
+            subscription_uncertain: 'Meta did not confirm the webhook update. Check the subscription before trying again.',
+            meta_access_failed: 'Meta denied an account check or could not be reached. The connection was not verified.',
+            setup_not_configured: 'Server setup is missing the account ID or production webhook URL.',
+          };
+          throw new Error(messages[result.error] ?? 'Setup could not be verified. The server has not confirmed a working connection.');
+        }
+        setStatus('Account and webhook setup verified. Send a fresh message and check the Inbox to verify live delivery.');
+      } catch (failure) {
+        setError(failure instanceof Error && failure.name !== 'TimeoutError' ? failure.message : 'Verification timed out. Check the subscription before restarting setup.');
+      } finally { attempt.current = null; setBusy(false); }
+    }
     function receive(event: MessageEvent) {
+      if (!attempt.current || attempt.current.submitting) return;
       let origin: URL;
       try { origin = new URL(event.origin); } catch { return; }
       if (origin.protocol !== 'https:' || (origin.hostname !== 'facebook.com' && !origin.hostname.endsWith('.facebook.com'))) return;
       const message = parseEvent(event.data);
       if (message?.type !== 'WA_EMBEDDED_SIGNUP') return;
-      if (message.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING' || message.event === 'FINISH') {
-        setBusy(false); setError(''); setStatus('Meta confirmed the IRAM coexistence connection.');
-      } else if (message.event === 'ERROR') {
-        setBusy(false); setError(message.data?.error_message || 'Meta could not complete the connection.');
-      } else if (message.event === 'CANCEL') {
-        setBusy(false); setStatus('Setup was cancelled before it changed the connection.');
+      if (message.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
+        if (!message.data?.waba_id || !/^\d+$/.test(message.data.waba_id)) return;
+        attempt.current.wabaId = message.data.waba_id;
+        attempt.current.phoneNumberId = message.data.phone_number_id;
+        void complete();
+      } else if (message.event === 'FINISH' || message.event === 'ERROR' || message.event === 'CANCEL') {
+        clearTimeout(attempt.current.timer);
+        attempt.current = null; setBusy(false);
+        setError(message.event === 'FINISH' ? 'Meta did not confirm Business app coexistence. Standard number registration is not supported here.' : 'Meta setup was cancelled or failed. Connection status has not been verified.');
       }
     }
+    // The login callback and session event may arrive in either order.
+    function authorized() { void complete(); }
     window.addEventListener('message', receive);
-    return () => window.removeEventListener('message', receive);
-  }, []);
+    window.addEventListener('whatsapp-authorization-ready', authorized);
+    return () => {
+      window.removeEventListener('message', receive);
+      window.removeEventListener('whatsapp-authorization-ready', authorized);
+      clearTimeout(attempt.current?.timer);
+      attempt.current = null;
+    };
+  }, [db]);
 
   function launch() {
     if (!window.FB || !sdkReady || busy) return;
+    const current: NonNullable<typeof attempt.current> = {};
+    attempt.current = current;
+    current.timer = setTimeout(() => { if (attempt.current === current && !current.submitting) { attempt.current = null; setBusy(false); setError('Meta did not return both authorization and coexistence confirmation. Setup is not verified.'); } }, 180000);
     setBusy(true); setError('');
     setStatus('Complete the steps in Meta’s secure window. Choose the existing IRAM business and number.');
     window.FB.login(response => {
-      if (response.status === 'connected' && response.authResponse?.code) {
+      if (attempt.current !== current) return;
+      if (response.authResponse?.code) {
+        current.code = response.authResponse.code;
         setStatus('Meta authorization received. Waiting for coexistence confirmation…');
+        window.dispatchEvent(new Event('whatsapp-authorization-ready'));
       } else {
-        setBusy(false); setStatus('Setup was not completed. No WhatsApp connection was changed.');
+        clearTimeout(current.timer); attempt.current = null;
+        setBusy(false); setStatus('Meta setup was not completed. Connection status has not been verified.');
       }
     }, {
       config_id: metaConfig.configurationId,

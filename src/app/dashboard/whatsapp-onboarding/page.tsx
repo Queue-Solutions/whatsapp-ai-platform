@@ -11,6 +11,6 @@ export default function WhatsAppOnboardingPage() {
 
   return <WhatsAppOnboarding
     authConfig={configured ? { url, key } : null}
-    metaConfig={{ appId, configurationId }}
+    metaConfig={{ appId, configurationId, graphVersion: process.env.WHATSAPP_PILOT_GRAPH_API_VERSION ?? 'v27.0', tenantId: process.env.WHATSAPP_PILOT_TENANT_ID ?? '', serverReady: !!process.env.WHATSAPP_PILOT_WABA_ID && !!process.env.WHATSAPP_PILOT_WEBHOOK_URL }}
   />;
 }

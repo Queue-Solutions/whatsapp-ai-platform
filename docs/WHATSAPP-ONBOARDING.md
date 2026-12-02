@@ -1,0 +1,26 @@
+# Completing the existing pilot setup
+
+The browser must return both a code and `FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING` with a Messaging account ID. A generic FINISH event is not evidence of coexistence. The authenticated server endpoint exchanges the code, checks the server-configured phone/account, checks Cloud API coexistence, and re-verifies the scoped callback. No number registration, migration, deletion, history import, message send, or permission-review submission occurs.
+
+## Deployment configuration
+
+In addition to the existing pilot environment, configure:
+
+- `WHATSAPP_PILOT_WABA_ID`: the existing Messaging account ID (IRAM: `2330005947222123`).
+- `WHATSAPP_PILOT_WEBHOOK_URL`: the stable production URL (IRAM: `https://whatsapp-ai-platform-dev.vercel.app/api/webhooks/whatsapp/pilot`). Never point this at a preview deployment.
+- `WHATSAPP_PILOT_CONFIG_ID`: the existing Facebook Login for Business configuration. Verify that it uses the supported Embedded Signup v4 configuration with Cloud API and Business app onboarding. Meta selects v4 through the configuration; `sessionInfoVersion: '3'` is the documented session-event format, not the Embedded Signup product version. Creating/updating a login configuration is distinct from requesting App Review. Do not add unapproved permissions or other products.
+
+The endpoint permits only verified owners/admins of the configured pilot tenant. Account IDs from the browser cannot select another tenant or number. Existing worker credentials stay in Vercel; the exchanged business token is used only within this request and is never returned, persisted or logged. This is recovery for an existing configured pilot, not a general credential-provisioning service for new tenants. If the worker credential cannot access the account, setup fails and must not be presented as complete.
+
+The subscription write always includes the configured override URL and verification token. Existing conflicting account/phone callbacks stop the flow rather than being overwritten. A timeout on that write is an uncertain outcome: inspect the subscription before retrying. The exchanged code is single-use; do not blindly replay failed exchanges.
+
+## Verification
+
+Successful setup requires Meta to report CONNECTED, CLOUD_API and is_on_biz_app=true, the expected account to contain the phone, and a read-back confirming our app and scoped callback. This does not prove live delivery. After deployment and completion, send a fresh approved tester message and confirm the webhook POST, stored inbound message and Inbox update. If no POST arrives, investigate Meta event delivery/routing; do not reset the number or claim the dashboard is repaired.
+
+Primary-device consent is still required by Meta's coexistence flow. Never claim that this patch bypasses it or guarantees no review requirement. Existing chats and phone-app access must be preserved.
+
+References:
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users/
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/version-4
