@@ -23,6 +23,9 @@ describe('existing-pilot coexistence completion', () => {
     const fetcher = provider(responses());
     const result = await completeOnboarding(input, config, fetcher);
     expect(result).toEqual({ setupVerified: true, liveDeliveryVerified: false });
+    const exchangeUrl = new URL(String(fetcher.mock.calls[0][0]));
+    expect(exchangeUrl.searchParams.has('redirect_uri')).toBe(true);
+    expect(exchangeUrl.searchParams.get('redirect_uri')).toBe('');
     const writes = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
     expect(writes).toHaveLength(1);
     expect(writes[0][0]).toBe('https://graph.facebook.com/v27.0/123/subscribed_apps');
@@ -62,6 +65,10 @@ describe('existing-pilot coexistence completion', () => {
     const fetcher = provider(values);
     await expect(completeOnboarding(input, config, fetcher)).rejects.toMatchObject({ code: 'subscription_uncertain' });
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+  it('exposes only numeric Meta exchange reasons, never its message', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { code: 100, error_subcode: 36008, message: 'secret-value' } }, { status: 400 }));
+    await expect(completeOnboarding(input, config, fetcher)).rejects.toThrow('authorization_exchange_failed_100_36008');
   });
   it('does not expose provider exchange errors', async () => {
     const fetcher = provider([new Error('private-provider-data')]);

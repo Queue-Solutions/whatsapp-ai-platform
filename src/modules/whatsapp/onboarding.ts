@@ -38,14 +38,21 @@ export async function completeOnboarding(
   }
   let businessToken: string;
   try {
-    const query = new URLSearchParams({ client_id: c.appId!, client_secret: c.appSecret, code: input.code });
+    const query = new URLSearchParams({ client_id: c.appId!, client_secret: c.appSecret, code: input.code, redirect_uri: '' });
     const response = await fetcher(`${base}/oauth/access_token?${query}`, {
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
     });
     const result = await response.json();
-    if (!response.ok || typeof result.access_token !== 'string') throw new Error();
+    if (!response.ok || typeof result.access_token !== 'string') {
+      const error = result.error;
+      const detail = Number.isSafeInteger(error?.code) ? `_${error.code}${Number.isSafeInteger(error.error_subcode) ? `_${error.error_subcode}` : ''}` : '';
+      throw new OnboardingError(`authorization_exchange_failed${detail}`, 502);
+    }
     businessToken = result.access_token;
-  } catch { throw new OnboardingError('authorization_exchange_failed', 502); }
+  } catch (error) {
+    if (error instanceof OnboardingError) throw error;
+    throw new OnboardingError('authorization_exchange_failed', 502);
+  }
 
   // Browser IDs alone are not trusted. Meta must place our configured phone in this account.
   const phones = await graph(`${config.wabaId}/phone_numbers?fields=id&limit=100`, businessToken);

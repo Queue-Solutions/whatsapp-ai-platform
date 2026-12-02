@@ -122,7 +122,8 @@ export function WhatsAppOnboarding({ authConfig, metaConfig }: { authConfig: Aut
             meta_access_failed: 'Meta denied an account check or could not be reached. The connection was not verified.',
             setup_not_configured: 'Server setup is missing the account ID or production webhook URL.',
           };
-          throw new Error(messages[result.error] ?? 'Setup could not be verified. The server has not confirmed a working connection.');
+          const safeExchangeCode = typeof result.error === 'string' && /^authorization_exchange_failed_\d+(?:_\d+)?$/.test(result.error) ? result.error : null;
+          throw new Error(safeExchangeCode ? `Meta rejected the authorization exchange (${safeExchangeCode}). No connection update was attempted.` : messages[result.error] ?? 'Setup could not be verified. The server has not confirmed a working connection.');
         }
         setStatus('Account and webhook setup verified. Send a fresh message and check the Inbox to verify live delivery.');
       } catch (failure) {
