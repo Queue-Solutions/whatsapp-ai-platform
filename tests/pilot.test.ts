@@ -230,6 +230,47 @@ describe('durable pilot guards',()=>{
   expect((await ingest('after-change','EG.NewSynthetic','EG.NewSynthetic'))[0].v).toBeNull();
   await expect(db.query('insert into public.whatsapp_pilot_authorizations(tenant_id,channel_id) values($1,$2)',[other,channel])).rejects.toThrow();
  });
+ async function setScope(scope:string){
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);await db.exec('set role authenticated');
+  try{await db.query('select public.set_assistant_availability($1,$2,array[]::uuid[])',[channel,scope]);}finally{await db.exec('reset role');}
+ }
+ const stranger='201099999999';
+ it('keeps Assistant on locked: no dashboard switch, no stored scope and no stranger intake until go-live approval',async()=>{
+  await authorize(true,[phone]);await selectedTurn();
+  await expect(setScope('all')).rejects.toThrow('locked');
+  await expect(db.query("update public.whatsapp_channels set assistant_scope='all' where id=$1",[channel])).rejects.toThrow('whatsapp_pilot_scope_check');
+  expect((await ingest('stranger-locked',stranger))[0].v).toBeNull();
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);await db.exec('set role authenticated');
+  expect((await rows<{v:boolean}>('select public.assistant_all_chats_unlocked($1) as v',[channel]))[0].v).toBe(false);
+  await expect(db.query('select public.whatsapp_pilot_all_chats($1)',[channel])).rejects.toThrow();
+  await expect(db.query('update public.whatsapp_pilot_authorizations set all_chats_approved_at=now()')).rejects.toThrow();
+  await db.exec('reset role');
+ });
+ it('answers any customer from their first message once Assistant on is unlocked, and re-locking stops it',async()=>{
+  await authorize(false,[phone]);
+  await db.query('update public.whatsapp_pilot_authorizations set all_chats_approved_at=now() where channel_id=$1',[channel]);
+  await setScope('all');
+  expect((await rows<{sending_enabled:boolean}>('select sending_enabled from public.whatsapp_pilot_authorizations where channel_id=$1',[channel]))[0].sending_enabled).toBe(true);
+  expect((await ingest('stranger-first',stranger))[0].v).toBeTruthy();await db.exec("update public.messages set moderation_state='clear'");
+  const job=await claim();expect(job).toBeDefined();expect(await prepare(job)).toMatchObject({recipient:stranger,tenant_id:tenant});
+  expect((await rows<{v:boolean}>("select public.is_allowed_whatsapp_identity('9100',$1,array[]::text[]) as v",[stranger]))[0].v).toBe(true);
+  await ingest('stranger-queued',stranger);
+  await db.query('update public.whatsapp_pilot_authorizations set all_chats_approved_at=null where channel_id=$1',[channel]);
+  expect(await rows('select assistant_scope from public.whatsapp_channels where id=$1',[channel])).toEqual([{assistant_scope:'off'}]);
+  expect((await rows<{sending_enabled:boolean}>('select sending_enabled from public.whatsapp_pilot_authorizations where channel_id=$1',[channel]))[0].sending_enabled).toBe(false);
+  expect(await rows("select state from public.message_jobs j join public.messages m on m.id=j.inbound_message_id where m.provider_message_id='stranger-queued'")).toEqual([{state:'skipped'}]);
+  expect((await ingest('stranger-after-relock',stranger))[0].v).toBeNull();
+  expect((await rows<{v:boolean}>("select public.is_allowed_whatsapp_identity('9100',$1,array[]::text[]) as v",[stranger]))[0].v).toBe(false);
+  expect(await claim()).toBeUndefined();
+ });
+ it('lets an admin rename an approved tester without cancelling queued replies',async()=>{
+  await authorize(true,[phone]);await db.query('update public.whatsapp_channels set dashboard_active=true where id=$1',[channel]);
+  await selectedTurn('before-rename');
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);await db.exec('set role authenticated');
+  await db.query("select public.approve_assistant_recipient($1,$2,'Mariam')",[channel,phone]);await db.exec('reset role');
+  expect(await rows('select display_name from public.assistant_approved_recipients where recipient=$1',[phone])).toEqual([{display_name:'Mariam'}]);
+  expect(await claim()).toBeDefined();
+ });
  it('protects service-only controls and manual sends with tenant membership and both allowlists',async()=>{
   await authorize();const c=await selectedTurn();await db.query("update public.conversations set automation_mode='human' where id=$1",[c.id]);
   const request='dddddddd-dddd-4ddd-8ddd-dddddddddddd';

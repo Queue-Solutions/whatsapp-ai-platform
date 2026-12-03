@@ -89,7 +89,8 @@ export class SupabaseMessagingRepository implements MessagingRepository {
     const block=await this.db.from('customer_blacklist').select('state').eq('tenant_id',job.tenant_id).eq('customer_id',c.customer_id).maybeSingle();
     if(block.error)throw new Error('Block status unavailable');
     const blocked=!!block.data&&block.data.state!=='removed';
-    const modeAllowed=this.pilot?ch.mode==='pilot'&&this.pilot.sendEnabled&&ch.assistant_scope==='selected':ch.mode==='test';
+    // Assistant on in a pilot is additionally locked in the database: claim and send guards reject it until go-live approval.
+    const modeAllowed=this.pilot?ch.mode==='pilot'&&this.pilot.sendEnabled&&(ch.assistant_scope==='selected'||ch.assistant_scope==='all'):ch.mode==='test';
     const eligible = assistantAvailable && !blocked && c.automation_mode === 'auto' && c.status === 'open' && ch.enabled && modeAllowed
       && job.automation_epoch === c.automation_epoch
       && ch.phone_number_id === this.phoneNumberId && Date.parse(c.last_inbound_at) >= Date.now() - (23*60+55)*60000;

@@ -364,3 +364,16 @@ describe('inbox query scope',()=>{
     expect(waitingLabel('2026-09-16T10:00:00Z',Date.parse('2026-09-16T09:59:00Z'))).toBe('Waiting just now');
   });
 });
+
+describe('approved tester display',()=>{
+  it('shows the saved name, else the WhatsApp profile name of the linked chat, never a placeholder name',async()=>{
+    const {recipientName,egyptMobileDigits}=await import('../src/modules/admin/inbox');
+    const chats=[{id:'c1',name:'Mariam Adel'},{id:'c2',name:'WhatsApp customer'}];
+    expect(recipientName({displayName:'Ziad',conversationId:'c1'},chats)).toBe('Ziad');
+    expect(recipientName({displayName:null,conversationId:'c1'},chats)).toBe('Mariam Adel');
+    expect(recipientName({displayName:null,conversationId:'c2'},chats)).toBe('Approved tester');
+    expect(recipientName({displayName:null,conversationId:null},chats)).toBe('Approved tester');
+    for(const value of ['01012345678','+201012345678','00201012345678','٠١٠١٢٣٤٥٦٧٨'])expect(egyptMobileDigits(value)).toBe('201012345678');
+    expect(egyptMobileDigits('12345')).toBe('');
+  });
+});

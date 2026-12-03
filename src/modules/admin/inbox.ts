@@ -36,7 +36,7 @@ export type InboxMessage = {id:string;direction:string;body:string|null;message_
 export type InboxEvent = {id:string;event_type:string;created_at:string};
 export type AssistantScope = 'all'|'off'|'selected';
 export type AssistantApprovedRecipient = {recipient:string;displayName:string|null;conversationId:string|null;createdAt:string};
-export type AssistantAvailability = {channelId:string;scope:AssistantScope;selectedConversationIds:string[];approvedRecipients:AssistantApprovedRecipient[];selectedOnly?:boolean};
+export type AssistantAvailability = {channelId:string;scope:AssistantScope;selectedConversationIds:string[];approvedRecipients:AssistantApprovedRecipient[];selectedOnly?:boolean;allChatsUnlocked?:boolean};
 export function availabilityChannel<T extends {dashboard_active:boolean}>(channels:T[]):T|null {
   const primary=channels.filter(channel=>channel.dashboard_active);
   return primary.length===1?primary[0]:primary.length===0&&channels.length===1?channels[0]:null;
@@ -98,8 +98,10 @@ export class InboxRepository {
     const approved=await this.db.from('assistant_approved_recipients').select('recipient,display_name,conversation_id,created_at')
       .eq('tenant_id',tenant).eq('channel_id',channel.id).order('created_at');
     if(approved.error)throw new Error('Could not load approved phone numbers.');
+    const unlocked=channel.mode==='pilot'?await this.db.rpc('assistant_all_chats_unlocked',{p_channel:channel.id}):{data:true,error:null};
+    if(unlocked.error)throw new Error('Could not load assistant availability.');
     return {channelId:channel.id,scope:channel.assistant_scope as AssistantScope,selectedConversationIds:(selected.data??[]).map(row=>row.conversation_id),
-      approvedRecipients:(approved.data??[]).map(row=>({recipient:row.recipient,displayName:row.display_name,conversationId:row.conversation_id,createdAt:row.created_at})),selectedOnly:channel.mode==='pilot'};
+      approvedRecipients:(approved.data??[]).map(row=>({recipient:row.recipient,displayName:row.display_name,conversationId:row.conversation_id,createdAt:row.created_at})),selectedOnly:channel.mode==='pilot',allChatsUnlocked:unlocked.data===true};
   }
   async setAssistantAvailability(channelId:string,scope:AssistantScope,selectedConversationIds:string[]){
     const {error}=await this.db.rpc('set_assistant_availability',{p_channel:channelId,p_scope:scope,p_selected:selectedConversationIds});
@@ -123,4 +125,17 @@ export class InboxRepository {
     if(!response.ok)throw new Error(typeof result.error==='string'?result.error:'Could not send. Refresh to check the reply status.');
     return result.state as 'sent'|'sending'|'failed'|'needs_review';
   }
+}
+
+/** Western digits of an Egyptian mobile in the stored 20XXXXXXXXXX form, or '' if not recognisable. */
+export function egyptMobileDigits(value:string):string{
+  let digits=value.replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-0x660)).replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-0x6f0)).replace(/\D/g,'');
+  if(digits.startsWith('0020'))digits=digits.slice(2);
+  if(/^01[0125]\d{8}$/.test(digits))digits=`2${digits}`;else if(/^1[0125]\d{8}$/.test(digits))digits=`20${digits}`;
+  return /^201[0125]\d{8}$/.test(digits)?digits:'';
+}
+/** The saved tester name, else the WhatsApp profile name of the linked chat, else a neutral label. */
+export function recipientName(recipient:{displayName:string|null;conversationId:string|null},chats:Array<{id:string;name:string}>):string{
+  const profile=chats.find(chat=>chat.id===recipient.conversationId)?.name;
+  return recipient.displayName||(profile&&profile!=='WhatsApp customer'?profile:'Approved tester');
 }

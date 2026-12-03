@@ -12,7 +12,7 @@ describe('IRAM-only cutover migration',()=>{
     db=new PGlite();
     await db.exec("create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;");
     const files=(await readdir(new URL('../supabase/migrations/',import.meta.url))).filter(file=>file.endsWith('.sql')).sort();
-    for(const file of files.filter(file=>file!==migration))await db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+    for(const file of files.filter(file=>file<migration))await db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
     await db.query("insert into public.tenants(id,name,slug) values($1,'IRAM','iram')",[tenant]);
     await db.query('insert into auth.users values($1)',[owner]);
     await db.query("insert into public.tenant_memberships values($1,$2,'owner')",[tenant,owner]);

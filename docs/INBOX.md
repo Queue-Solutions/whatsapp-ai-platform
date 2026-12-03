@@ -6,6 +6,18 @@
 
 Apply the forward migrations through `202610110002_continuous_ticket_assistant.sql` once before deploying the matching application. The Inbox offers **Assistant on**, **Assistant off**, and **Selected chats only**. Off and unselected conversations still receive and store inbound messages, but their automatic jobs are skipped before moderation or a paid model call. Per-conversation staff takeover, blacklist, channel, service-window and send guards still take precedence when the business-wide setting permits a reply.
 
+### Assistant on for the IRAM pilot (locked)
+
+On the pilot channel **Assistant on** is shown but locked. While locked, the dashboard cannot select it, the channel cannot store it, and message intake, job claiming, the send guard and staff replies all keep requiring an approved phone number. It is unlocked only by the owner, after IRAM approves going live, in the Supabase SQL editor (migration `20261203120000_locked_all_chats_assistant.sql`):
+
+```sql
+update public.whatsapp_pilot_authorizations set all_chats_approved_at = now() where channel_id = '<pilot channel id>';
+```
+
+Then choose **Assistant on** in the Inbox and save. From that moment every customer's first message is stored and answered, and staff can reply personally to any chat. The deployment kill switch, blacklist, per-chat pause, service window and deduplication still apply. To re-lock, set `all_chats_approved_at = null`: the channel switches to Assistant off immediately and queued automatic replies are dropped (not replayed).
+
+Approved testers show their saved name, otherwise their WhatsApp profile name. **Edit name** fills the form; saving a name does not cancel replies in progress. Meta sometimes delivers a new contact's very first message as `unsupported` with no content; the assistant then welcomes the customer and asks how it can help, and asks for a resend if it happens later in a chat.
+
 Availability changes are made through a tenant-scoped security-definer RPC; browsers have read-only table access and cannot update channels or selections directly. Each change is audited without copying message content. A change increments open-conversation epochs and suppresses pending jobs so old messages are never replayed after re-enabling the assistant. Processing work is checked again in the application and at the durable send-intent transaction. A provider send already in flight cannot be recalled, which the interface states.
 
 Apply `202609130001_inbox.sql` and then the forward migration `202609160001_inbox_attention.sql` once before deploying this version. The latter adds attention state, reason, summary, timestamps and complaint labels; it preserves messages and business knowledge and brings existing open paused conversations into Needs attention. It adds conversation epochs, audited mode events and durable manual-send requests. It does not alter existing message bodies or business answers, broaden direct table mutation grants, or reset the AI budget. As with earlier SQL Editor migrations, do not replay the foundation or assume the CLI migration history was updated.

@@ -45,7 +45,22 @@ function isAgentDecision(value:unknown):value is AgentDecision {
   return typeof decision.text==='string'&&typeof decision.action==='string'&&typeof decision.reason==='string'&&Array.isArray(decision.sources);
 }
 /** Media cannot be read yet: say so kindly and invite a typed question. */
+/**
+ * Meta delivers some messages as type `unsupported` with no content, notably a
+ * brand-new contact's first message on a coexistence number. Nothing was
+ * readable, so greet a first contact and ask what they need; later, ask for a resend.
+ */
+function unreadableReply(context:MessageContext):AgentDecision {
+  const first=!(context.history??[]).length;
+  const ar=first?'أهلًا بك في IRAM ✨\n\nيبدو أن رسالتك لم تصلنا بشكل كامل. كيف يمكنني مساعدتك اليوم؟'
+    :'عذرًا، رسالتك الأخيرة لم تصلنا بشكل كامل. ممكن ترسلها مرة أخرى؟';
+  const en=first?'Welcome to IRAM ✨\n\nIt looks like your message didn’t reach us completely. How can I help you today?'
+    :'Sorry, your last message didn’t reach us completely. Could you send it again?';
+  const evidence=(context.history??[]).some(message=>/[\u0621-\u064a]|[a-z]{2,}/i.test(message.content));
+  return {action:'clarify',reason:'unsupported_message',sources:[],text:!evidence?`${ar}\n\n${en}`:customerLanguage(context)==='ar'?ar:en};
+}
 function mediaReply(context:MessageContext):AgentDecision {
+  if(context.type==='unsupported'||context.type==='unknown')return unreadableReply(context);
   const kind=context.type==='audio'||context.type==='voice'?'audio':['image','video'].includes(context.type)?'visual':'other';
   const ar={audio:'شكرًا لرسالتك. لا يمكنني الاستماع إلى الرسائل الصوتية حاليًا، لذا يُرجى كتابة استفسارك وسأساعدك فورًا.',
     visual:'شكرًا لرسالتك. لا يمكنني عرض الصور أو الفيديوهات حاليًا، لذا يُرجى كتابة استفسارك أو وصف القطعة التي تسأل عنها وسأساعدك فورًا.',

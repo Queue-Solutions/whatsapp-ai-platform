@@ -135,6 +135,14 @@ describe('human touches',()=>{
     const unknown=await strategy().strategy.reply({...base,type:'image',text:null});
     expect(unknown.text).toContain('الصور');expect(unknown.text).toContain('photos');
   });
+  it('welcomes a first contact whose opening message Meta delivered as unreadable, and asks for a resend later',async()=>{
+    const first=await strategy().strategy.reply({...base,type:'unsupported',text:null,history:[]});
+    expect(first).toMatchObject({action:'clarify',reason:'unsupported_message'});
+    expect(first.text).toContain('أهلًا بك في IRAM');expect(first.text).toContain('How can I help you today?');
+    expect(first.text).not.toMatch(/confirmed information/i);
+    const later=await strategy().strategy.reply({...base,type:'unsupported',text:null,history:[{role:'user',content:'عاوز اعرف مواعيد الفروع'},{role:'assistant',content:'أكيد'}]});
+    expect(later.text).toContain('ممكن ترسلها مرة أخرى');expect(later.text).not.toMatch(/[a-z]{3,}/i);
+  });
   it('returns the customer salutation',async()=>{
     expect((await strategy().strategy.reply({...base,text:'مساء الخير'})).text).toMatch(/^مساء النور، أهلًا وسهلًا بك في IRAM/);
     expect((await strategy().strategy.reply({...base,text:'السلام عليكم'})).text).toMatch(/^وعليكم السلام ورحمة الله، /);
