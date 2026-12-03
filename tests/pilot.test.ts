@@ -74,6 +74,31 @@ describe('isolated pilot transport',()=>{
   expect(ingest.mock.calls[0][0].providerMessageId).toBe('approved');
   expect(ingestEcho).toHaveBeenCalledOnce();expect(ingestEcho.mock.calls[0][0]).toMatchObject({providerMessageId:'echo',to:phone});
  });
+ it('logs only the coexistence account event name and never the payload or an injected name',async()=>{
+  const ingest=vi.fn(),recordStatus=vi.fn(),repo={ingest,recordStatus} as unknown as MessagingRepository;
+  const payload={object:'whatsapp_business_account',entry:[{id:'7700',changes:[
+   {field:'account_update',value:{event:'ACCOUNT_OFFBOARDED',secret_detail:'must-not-appear'}},
+   {field:'account_update',value:{event:'bad\ninjected log line'}},
+  ]}]};
+  const raw=JSON.stringify(payload);
+  const request=new Request('https://example.test/api/webhooks/whatsapp/pilot',{method:'POST',body:raw,headers:{'x-hub-signature-256':'sha256='+createHmac('sha256',secret).update(raw).digest('hex')}});
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  try{
+   expect((await receiveWebhook(request,{appSecret:secret,phoneNumberId:'9100',recipients:[phone],repository:repo})).status).toBe(200);
+   expect(warn.mock.calls.map(c=>c.join(' '))).toEqual(['whatsapp_account_update:ACCOUNT_OFFBOARDED','whatsapp_account_update:UNRECOGNIZED']);
+   expect(ingest).not.toHaveBeenCalled();
+  }finally{warn.mockRestore();}
+ });
+ it('does not log account events from unsigned requests',async()=>{
+  const repo={ingest:vi.fn(),recordStatus:vi.fn()} as unknown as MessagingRepository;
+  const raw=JSON.stringify({object:'whatsapp_business_account',entry:[{changes:[{field:'account_update',value:{event:'ACCOUNT_RECONNECTED'}}]}]});
+  const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+  try{
+   const request=new Request('https://example.test/api/webhooks/whatsapp/pilot',{method:'POST',body:raw,headers:{'x-hub-signature-256':'sha256=00'}});
+   expect((await receiveWebhook(request,{appSecret:secret,phoneNumberId:'9100',recipients:[phone],repository:repo})).status).toBe(403);
+   expect(warn).not.toHaveBeenCalled();
+  }finally{warn.mockRestore();}
+ });
  it('requires an explicit dashboard channel when more than one is enabled',()=>{
   expect(availabilityChannel([{dashboard_active:false,id:'test'}])?.id).toBe('test');
   expect(availabilityChannel([{dashboard_active:false,id:'test'},{dashboard_active:false,id:'pilot'}])).toBeNull();

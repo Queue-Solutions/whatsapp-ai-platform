@@ -27,6 +27,8 @@ export async function receiveWebhook(request: Request, options: {
   if(!validSignature(raw,request.headers.get('x-hub-signature-256'),options.appSecret)) return new Response('Forbidden',{status:403});
   let parsed:ReturnType<typeof parseWebhook>;
   try{parsed=parseWebhook(JSON.parse(Buffer.from(raw).toString('utf8')));}catch{return new Response('Invalid payload',{status:400});}
+  // Coexistence offboarding/reconnection must be visible in logs. Event name only; never the payload.
+  for(const name of parsed.accountEvents)console.warn(`whatsapp_account_update:${name}`);
   try {
     // Preserve Meta's order when identity changes and messages share one batch.
     for(const event of parsed.events){

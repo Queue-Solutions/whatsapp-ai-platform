@@ -36,9 +36,16 @@ const payload=z.object({object:z.literal('whatsapp_business_account'),entry:z.ar
   field:z.string(),value:z.unknown(),
 }))}))});
 type WebhookEvent={kind:'message';value:IncomingMessage}|{kind:'identity';value:IdentityChange}|{kind:'echo';value:OutboundEcho};
-export function parseWebhook(input:unknown):{messages:IncomingMessage[];statuses:DeliveryStatus[];identityChanges:IdentityChange[];echoes:OutboundEcho[];events:WebhookEvent[]} {
-  const data=payload.parse(input),messages:IncomingMessage[]=[],statuses:DeliveryStatus[]=[],identityChanges:IdentityChange[]=[],echoes:OutboundEcho[]=[],events:WebhookEvent[]=[];
+// Only Meta's fixed event name is kept (e.g. ACCOUNT_OFFBOARDED). Account payloads are never logged.
+const accountEventName=/^[A-Z][A-Z0-9_]{0,63}$/;
+export function parseWebhook(input:unknown):{messages:IncomingMessage[];statuses:DeliveryStatus[];identityChanges:IdentityChange[];echoes:OutboundEcho[];events:WebhookEvent[];accountEvents:string[]} {
+  const data=payload.parse(input),messages:IncomingMessage[]=[],statuses:DeliveryStatus[]=[],identityChanges:IdentityChange[]=[],echoes:OutboundEcho[]=[],events:WebhookEvent[]=[],accountEvents:string[]=[];
   for(const entry of data.entry)for(const change of entry.changes){
+    if(change.field==='account_update'){
+      const event=change.value&&typeof change.value==='object'?(change.value as Record<string,unknown>).event:undefined;
+      accountEvents.push(typeof event==='string'&&accountEventName.test(event)?event:'UNRECOGNIZED');
+      continue;
+    }
     if(change.field==='smb_message_echoes'){
       const value=echoValue.parse(change.value),phoneNumberId=value.metadata.phone_number_id;
       for(const m of value.message_echoes){
@@ -83,5 +90,5 @@ export function parseWebhook(input:unknown):{messages:IncomingMessage[];statuses
       statuses.push({phoneNumberId,providerMessageId:s.id,status:s.status as DeliveryStatus['status'],occurredAt:new Date(Number(s.timestamp)*1000).toISOString(),errorCode:s.errors?.[0]?.code.toString()});
     }
   }
-  return {messages,statuses,identityChanges,echoes,events};
+  return {messages,statuses,identityChanges,echoes,events,accountEvents};
 }
