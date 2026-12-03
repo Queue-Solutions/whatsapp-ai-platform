@@ -64,6 +64,8 @@ In Supabase Vault, save `queue_dev_worker_url` as the deployed URL ending `/api/
 
 Monitor HTTP responses as well as job run history: a successful `pg_cron` execution means the HTTP request was queued, not that the worker finished. For errors, check HTTP status codes and application job states. To stop recovery, run `select cron.unschedule('queue-dev-message-recovery');`. This does not delete messages or jobs.
 
+pg_cron keeps every run in `cron.job_run_details` and never purges it. At the pilot's 10-second schedule that is about 13 MB a day, which filled the free-plan 500 MB database in December 2026. Apply `supabase/operations/configure-cron-log-retention.sql` on every project that runs these schedules: it keeps two days of run history and deletes nothing else. Watch Database Size on the Supabase usage page.
+
 ## Repository connection
 
 The repository is public. The first hosted release was deployed using the Vercel CLI. The owner then granted the existing Vercel GitHub integration access to this repository, and the project was connected successfully. Pushes to main trigger Vercel deployment; GitHub Actions runs validation separately, so check CI before promoting changes. Preview environments do not receive the development credentials. Manual deployment remains available with `vercel deploy --prod --scope queuesolutions`. No Vercel token is stored in GitHub Actions.
