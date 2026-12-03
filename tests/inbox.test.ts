@@ -318,8 +318,9 @@ import type {SupabaseClient} from '@supabase/supabase-js';
 describe('inbox query scope',()=>{
   it('labels review status independently of assistant mode',()=>{
     expect(conversationStateLabel({attention_state:'waiting',automation_mode:'auto'})).toBe('Needs review · Assistant on');
-    expect(conversationStateLabel({attention_state:'resolved',automation_mode:'auto'})).toBe('Resolved · Assistant on');
-    expect(conversationStateLabel({attention_state:'resolved',automation_mode:'human'})).toBe('Resolved · Assistant paused');
+    expect(conversationStateLabel({attention_state:'resolved',automation_mode:'auto'})).toBe('Assistant on');
+    expect(conversationStateLabel({attention_state:'resolved',automation_mode:'human'})).toBe('Assistant paused');
+    expect(conversationHasActiveIssue({attention_state:'resolved'} as never)).toBe(false);
   });
   it('shows issue controls only while attention is actively waiting or in progress',()=>{
     expect(conversationHasActiveIssue({attention_state:'none'})).toBe(false);

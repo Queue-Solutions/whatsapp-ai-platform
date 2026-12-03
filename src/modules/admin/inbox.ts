@@ -21,7 +21,7 @@ export function conversationStateLabel(c:ConversationAssistantState,availability
   if(c.blocked)return 'Blacklisted · Replies blocked';
   const assistantOn=conversationAssistantEnabled(c,availability);
   const assistantState=assistantOn?'Assistant on':c.automation_mode==='human'?'Assistant paused':'Assistant off';
-  if(c.attention_state==='resolved')return `Resolved · ${assistantState}`;
+  // A resolved ticket is closed: the chat shows its live assistant state only.
   if(c.attention_state==='in_progress')return `Replying personally · ${assistantState}`;
   if(c.attention_state==='waiting')return assistantOn?'Needs review · Assistant on':c.automation_mode==='human'?'Needs you · Assistant paused':'Needs review · Assistant off';
   return assistantState;
