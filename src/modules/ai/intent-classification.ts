@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {AI_MODEL,AI_REASONING_EFFORT,MAX_OUTPUT_TOKENS,MAX_REQUEST_BYTES} from './config';
 import {branchData} from './branch-dialogue';
-import {matchingBranches} from './branch-scope';
+import {branchMatches} from './branch-scope';
 import type {KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
 
@@ -124,15 +124,17 @@ export function contextForIntent(context:MessageContext,decision:IntentDecision,
   // never replace an explicit branch/city/area in the latest message. Resolve
   // that evidence from the live catalog first and use model labels only when
   // the current turn contains no deterministic match.
-  const currentMatches=decision.intent==='branch'?matchingBranches(context.text??'',sources):[];
+  const current=decision.intent==='branch'?branchMatches(context.text??'',sources):{sources:[],tier:null};
+  const currentMatches=current.sources;
   const directLabels=new Set(currentMatches.map(source=>source.label));
   const classifierCoversDirect=currentMatches.length>0&&[...directLabels].every(label=>decision.branchLabels.includes(label));
-  // For an area directory, accept a classifier superset only when it contains
-  // every deterministic match. This lets semantic address knowledge add a
-  // branch (for example a landmark inside the area) without allowing a stale
-  // classifier label to replace an explicit current location.
+  // A saved branch name or structured city is categorical evidence for the
+  // requested area (for example Tagamo3 -> every New Cairo record), so a wider
+  // classifier set such as all Greater Cairo branches must not expand it. Only
+  // a weaker address-word match may be completed by a classifier superset that
+  // contains every deterministic match (a landmark the address omits).
   const selectedLabels=currentMatches.length
-    ?decision.branchMode==='directory'&&classifierCoversDirect?[...new Set([...directLabels,...decision.branchLabels])]:[...directLabels]
+    ?current.tier==='address'&&decision.branchMode==='directory'&&classifierCoversDirect?[...new Set([...directLabels,...decision.branchLabels])]:[...directLabels]
     :decision.branchLabels;
   const names=selectedLabels.map(label=>branches.get(label)?.name)
     .filter((value):value is string=>!!value);

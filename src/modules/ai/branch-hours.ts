@@ -122,7 +122,7 @@ export function branchOpenNowReply(context:MessageContext,sources:KnowledgeSourc
     const catalog=btcCatalog(sources),entry=catalog?.entries.find(item=>btcBranchRecords(item,sources).some(source=>source.id===branch.id));hours=entry?.hours??catalog?.hours.join(' ')??'';if(catalog)refs=[...refs,...catalog.sources];
   }else hours=value.hours?.trim()??'';
   if(!hours)return null;
-  const ar=replyLanguage(originalText)==='ar',schedule=parseWorkingHours(hours);
+  const ar=(context.language??replyLanguage(originalText))==='ar',schedule=parseWorkingHours(hours);
   const text=schedule?statusText(value.name,schedule,now,ar):(ar
     ?`لا أستطيع تحديد حالة فرع ${value.name} الآن بدقة من صيغة المواعيد المحفوظة. مواعيد العمل: ${hours}`
     :`I can’t reliably determine whether ${value.name} is open right now from the saved schedule format. Working hours: ${hours}`);

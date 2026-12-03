@@ -2,7 +2,7 @@ import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {normalizeIntent} from './branch-scope';
 import {sourceRef} from './branch-dialogue';
-import {replyLanguage} from './language';
+import {customerLanguage} from './language';
 import {isProductExplanationRequest} from './product-explanation';
 
 const canonicalLinkRequest=/^(?:Send the online shopping and official website links\.|ابعت روابط الشراء أونلاين والموقع الرسمي\.)$/;
@@ -53,7 +53,7 @@ export function offeredLinks(context:MessageContext,sources:KnowledgeSource[],fo
     .map(source=>({source,urls:sourceUrls(source).filter(url=>{try{const u=new URL(url);return !/(?:^|\.)(?:google\.com|maps\.google\.com|maps\.app\.goo\.gl|goo\.gl)$/.test(u.hostname);}catch{return false;}})})).filter(s=>s.urls.length);
   if(!relevant.length)return null;
   const urls=[...new Set(relevant.flatMap(s=>s.urls))];
-  const ar=replyLanguage(context.text??'')==='ar';
+  const ar=customerLanguage(context)==='ar';
   const linkLine=(url:string)=>{
     let host='';try{host=new URL(url).hostname.toLowerCase();}catch{}
     const label=host.includes('instagram')?(ar?'إنستجرام':'Instagram'):host.includes('facebook')?(ar?'فيسبوك':'Facebook'):(ar?'موقعنا':'Website');

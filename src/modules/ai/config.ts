@@ -1,6 +1,6 @@
 export const AI_MODEL = 'gpt-5.4-mini-2026-03-17';
 export const AI_REASONING_EFFORT = 'none' as const;
-export const PROMPT_VERSION = 'approved-knowledge-v21-gpt-5.4-mini';
+export const PROMPT_VERSION = 'approved-knowledge-v22-gpt-5.4-mini';
 export const MAX_INPUT_TOKENS = 24000;
 export const MAX_OUTPUT_TOKENS = 2000;
 export const INPUT_COST_NANO_PER_TOKEN = 750;

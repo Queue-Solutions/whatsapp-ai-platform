@@ -23,7 +23,8 @@ describe('per-branch service settings',()=>{
   });
   it('lists only maintenance-enabled branches with their own hours',()=>{
     const decision=repairFaqReply({...base,text:'Which branches offer maintenance?'},sources,true);
-    expect(decision?.text).toContain('IRAM One');expect(decision?.text).toContain('IRAM Two');expect(decision?.text.match(/1:00 PM to 9:00 PM/g)).toHaveLength(2);
+    expect(decision?.text).toContain('IRAM One');expect(decision?.text).toContain('IRAM Two');// Identical hours are shown once after the list instead of under every branch.
+    expect(decision?.text.match(/1:00 PM to 9:00 PM/g)).toHaveLength(1);expect(decision?.text).toContain('Maintenance hours at all of these branches');
     expect(decision?.sources.map(source=>source.id)).toEqual(['one','two']);
   });
   it('answers a named branch service comparison from that branch record instead of asking the product again',async()=>{

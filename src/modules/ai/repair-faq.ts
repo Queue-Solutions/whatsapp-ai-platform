@@ -2,7 +2,7 @@ import type {AgentDecision,KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {locationWords,matchingBranches,normalizeIntent} from './branch-scope';
 import {branchData,sourceRef,numberedBranchLines,contextualBranchRecords,orderedBranchSources} from './branch-dialogue';
-import {replyLanguage} from './language';
+import {replyLanguage,customerLanguage,arabicSchedule} from './language';
 import {knowledgeGap} from './knowledge-gap';
 
 function faq(source:KnowledgeSource):{question:string;answer:string}|null {
@@ -42,7 +42,11 @@ export function repairBranchCatalog(sources:KnowledgeSource[]):RepairBranchCatal
     const value=branchData(source) as unknown as {name?:string;maintenanceEnabled?:boolean;maintenanceHours?:string}|null;
     return value?[{source,value}]:[];
   });
-  const structured=allBranchSources.length>0&&allBranchSources.every(item=>Object.prototype.hasOwnProperty.call(item.value,'maintenanceEnabled'));
+  // Branch records saved before the maintenance switch existed simply have no
+  // value; the dashboard default is off, so a missing switch means disabled.
+  // Once any branch carries the switch, the structured settings are the source
+  // of truth (the legacy FAQ catalog is only used when no branch has it).
+  const structured=allBranchSources.length>0&&allBranchSources.some(item=>Object.prototype.hasOwnProperty.call(item.value,'maintenanceEnabled'));
   if(structured){
     const enabled=allBranchSources.filter(item=>item.value.maintenanceEnabled===true);
     if(enabled.some(item=>!item.value.name?.trim()||!item.value.maintenanceHours?.trim()))return null;
@@ -118,7 +122,7 @@ function structuredRepairReply(context:MessageContext,catalog:RepairBranchCatalo
     return {entry,index,records,order:Math.min(...records.map(record=>record.branchOrder??Number.MAX_SAFE_INTEGER))};
   }).sort((a,b)=>a.order-b.order||a.index-b.index);
   const selected=requested.length?entries.filter(item=>item.records.some(record=>requested.includes(record.id))):entries;
-  const ar=replyLanguage(context.text??'')==='ar';
+  const ar=customerLanguage(context)==='ar';
   if(requested.length&&!selected.length){
     const eligible=numberedBranchLines(entries.map(({entry,records})=>{const data=records.length===1?branchData(records[0]):null;return `${entry.name}${data?.city?` — ${data.city}`:''}`;}));
     return {action:'answer',reason:'approved_knowledge',sources:catalog.sources.map(sourceRef),text:[
@@ -126,16 +130,24 @@ function structuredRepairReply(context:MessageContext,catalog:RepairBranchCatalo
       eligible.join('\n'),
     ].join('\n\n')};
   }
-  const rows=selected.map(({entry,records})=>{
-    const record=records.length===1?records[0]:null,data=record?branchData(record):null;
-    return `${entry.name}${data?.city?` — ${data.city}`:''}\n   ${ar?'مواعيد الصيانة':'Maintenance hours'}: ${entry.hours}`;
-  });
+  const cityOf=(records:KnowledgeSource[])=>{const data=records.length===1?branchData(records[0]):null;return data?.city?.trim()?` — ${data.city.trim()}`:'';};
+  const hoursText=(value:string)=>ar?arabicSchedule(value):value;
+  const sharedHours=new Set(selected.map(({entry})=>entry.hours?.trim()??'')).size===1?selected[0].entry.hours?.trim()??'':'';
   const refs=orderedBranchSources(selected.flatMap(item=>item.records));
+  if(selected.length===1){
+    const {entry,records}=selected[0];
+    return {action:'answer',reason:'approved_knowledge',sources:refs.map(sourceRef),text:[
+      ar?`خدمة الصيانة متاحة في ${entry.name}${cityOf(records)}.`:`Maintenance is available at ${entry.name}${cityOf(records)}.`,
+      `${ar?'مواعيد الصيانة':'Maintenance hours'}: ${hoursText(entry.hours??'')}`,
+    ].join('\n\n')};
+  }
+  const rows=selected.map(({entry,records})=>`${entry.name}${cityOf(records)}${sharedHours?'':`\n   ${ar?'مواعيد الصيانة':'Maintenance hours'}: ${hoursText(entry.hours??'')}`}`);
   return {action:'answer',reason:'approved_knowledge',sources:refs.map(sourceRef),text:[
-    selected.length===1?(ar?`خدمة الصيانة متاحة في ${selected[0].entry.name}:`:`Maintenance is available at ${selected[0].entry.name}:`)
-      :(ar?'فروع الصيانة ومواعيد العمل:':'Maintenance branches and working hours:'),
-    (rows.length>1?numberedBranchLines(rows):rows).join('\n'),
-  ].join('\n\n')};
+    ar?'فروع الصيانة ومواعيد العمل:':'Maintenance branches and working hours:',
+    numberedBranchLines(rows).join('\n'),
+    sharedHours?`${ar?'مواعيد الصيانة في كل الفروع دي':'Maintenance hours at all of these branches'}: ${hoursText(sharedHours)}`:'',
+    ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع.':'Reply with a branch number or name for its full address and location link.',
+  ].filter(Boolean).join('\n\n')};
 }
 
 /** Clear repair requests use the approved technical-care FAQ without a paid model call. */
@@ -150,9 +162,9 @@ export function repairFaqReply(context:MessageContext,sources:KnowledgeSource[],
     return {entry,index,records,order:Math.min(...records.map(record=>record.branchOrder??Number.MAX_SAFE_INTEGER))};
   }).sort((a,b)=>a.order-b.order||a.index-b.index);
   const branchNames=entries.map(item=>item.entry.name);
-  const text=replyLanguage(context.text??'')==='ar'?arabicRepairAnswer(value.answer,branchNames):numberedRepairAnswer(value.answer,branchNames);
+  const text=customerLanguage(context)==='ar'?arabicRepairAnswer(value.answer,branchNames):numberedRepairAnswer(value.answer,branchNames);
   if(!text)return null;
-  const ar=replyLanguage(context.text??'')==='ar';
+  const ar=customerLanguage(context)==='ar';
   const acknowledgement=ar?'نقدر نساعدك في الصيانة والعناية الفنية.':'IRAM can help with maintenance and technical care.';
   const refs=[source,...entries.flatMap(item=>item.records)];
   return {action:'answer',reason:'approved_knowledge',text:`${acknowledgement}\n\n${text}`,sources:[...new Map(refs.map(item=>[item.id,item])).values()].map(sourceRef)};

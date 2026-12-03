@@ -1,7 +1,7 @@
 import type {AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {normalizeIntent} from './branch-scope';
-import {replyLanguage} from './language';
+import {replyLanguage,customerLanguage} from './language';
 
 export interface FollowUpDetails {state:'collecting'|'ready'|'declined';name:string|null;phone:string|null;purpose?:'career';role?:string|null}
 export interface FollowUpContext extends FollowUpDetails {reason:string;summary:string}
@@ -27,8 +27,11 @@ function isAcknowledgement(text:string){
   return /^(?:yes|yeah|yep|of\s*course|ofcourse|sure|certainly|absolutely|okay|ok|alright|fine|تمام|طبعاً|طبعا|أكيد|اكيد|ايوه|أيوه|اه|آه|ماشي|حاضر|حاضرين)[.!،,؟? ]*$/iu.test(text.trim());
 }
 function followUpArabic(context:MessageContext){
+  // While a contact form is open, keep the form's own language for short
+  // replies such as digits, names or acknowledgements.
   const lastAssistant=[...(context.history??[])].reverse().find(m=>m.role==='assistant')?.content;
-  return replyLanguage(context.followUp?.state==='collecting'&&lastAssistant?lastAssistant:context.text??'')==='ar';
+  if(context.followUp?.state==='collecting'&&lastAssistant)return replyLanguage(lastAssistant)==='ar';
+  return customerLanguage(context)==='ar';
 }
 function asksContactTiming(text:string){
   const normalized=normalizeIntent(text);
@@ -97,7 +100,7 @@ export function beginFollowUp(context:MessageContext,decision:AgentDecision):Age
 export function continueFollowUp(context:MessageContext,options?:{validatedName:string|null}):AgentDecision|null {
   const current=context.followUp;if(current?.state!=='collecting')return null;
   const text=context.text?.trim()??'';
-  if(/^(?:no thanks|skip)[.! ]*$|(?:don't|do not|won't|rather not).{0,20}(?:share|give).{0,20}(?:number|name|details)|(?:مش|لا).{0,15}(?:هدي|هقول|اشارك)|بدون رقم|مش حابب.{0,20}(?:رقم|بيانات|اسم)/i.test(text))
+  if(/^(?:no thanks|skip|no|nope|لا+|لأ|لاء|لا شكرا|لا شكرًا)[.!؟? ]*$|(?:don't|do not|won't|rather not).{0,20}(?:share|give).{0,20}(?:number|name|details)|(?:مش|لا).{0,15}(?:هدي|هقول|اشارك)|بدون رقم|مش حابب.{0,20}(?:رقم|بيانات|اسم)/i.test(text))
     return reply(context,current.reason,current.summary,{...current,state:'declined'},false,false);
   if(current.purpose!=='career'&&asksFollowUpReason(text))return followUpReasonReply(context,current);
   if(current.purpose!=='career'&&asksContactTiming(text))return contactTimingReply(context,current);
@@ -151,20 +154,24 @@ function requestsAnotherFollowUp(text:string):boolean {
 }
 
 /** Keep an existing ticket singular while the assistant continues normal business support. */
-export function activeFollowUpReply(context:MessageContext,semantic?:'request'|'delayed'):AgentDecision|null {
+export function activeFollowUpReply(context:MessageContext,semantic?:'request'|'delayed',complaint=false):AgentDecision|null {
   const current=context.followUp;
   if(!current||!['ready','declined'].includes(current.state))return null;
   const text=context.text?.trim()??'';
   const frustrated=semantic==='delayed'||activeFollowUpFrustration(text);
   if(!frustrated&&semantic!=='request'&&!requestsAnotherFollowUp(text))return null;
-  const ar=replyLanguage(text)==='ar';
+  const ar=customerLanguage(context)==='ar';
   return {action:'clarify',reason:frustrated?'active_followup_delayed':'active_followup_exists',sources:[],text:frustrated
     ?ar
       ?'أنا آسف إنك ما زلت في انتظار التواصل. طلبك ما زال قائمًا لدى فريق IRAM، وسيتواصل معك أحد ممثلينا في أقرب وقت ممكن. وأنا موجود لمساعدتك في أي استفسار آخر في الوقت الحالي.'
       :'I’m sorry you have been left waiting. Your request is still active with the IRAM team, and one of our representatives will contact you as soon as possible. I’m here to help with anything else in the meantime.'
-    :ar
-      ?'طلبك موجود بالفعل لدى فريق IRAM، لذلك لا تحتاج إلى إنشاء طلب آخر. سيتواصل معك أحد ممثلينا قريبًا، ويمكنني مساعدتك هنا في أي استفسار آخر في الوقت الحالي.'
-      :'Your request is already with the IRAM team, so there is no need to open another one. One of our representatives will be in touch soon, and I can continue helping with anything else in the meantime.'};
+    :complaint
+      ?ar
+        ?'نأسف لسماع ذلك. طلبك مسجل بالفعل لدى فريق IRAM، وسيتواصل معك أحد ممثلينا قريبًا.\n\nإذا رغبت، اكتب تفاصيل المشكلة هنا حتى تكون أمام الفريق عند التواصل معك.'
+        :'I’m sorry to hear that. Your request is already with the IRAM team, and one of our representatives will be in touch soon.\n\nIf you’d like, share the details of the issue here so the team has them when they contact you.'
+      :ar
+        ?'طلبك مسجل بالفعل لدى فريق IRAM، لذلك لا حاجة لفتح طلب جديد. سيتواصل معك أحد ممثلينا قريبًا.\n\nوأنا هنا لمساعدتك في أي استفسار آخر حتى ذلك الحين.'
+        :'Your request is already with the IRAM team, so there is no need to open another one. One of our representatives will be in touch soon.\n\nI’m happy to help with anything else in the meantime.'};
 }
 
 export function isCareerEnquiry(text:string):boolean {

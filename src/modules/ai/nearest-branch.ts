@@ -98,7 +98,7 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   const repairContext=continuesRepairService(context);
   const product=productHint??(repairContext?'jewelry':productIntent(context));if(!product)return productQuestion(context);
   const languageText=(context.type==='location'||!!coordinates(text))?[...history].reverse().find(m=>m.role==='user'&&!m.content.startsWith('geo:'))?.content??'':text;
-  const ar=replyLanguage(languageText)==='ar';
+  const ar=(context.language??replyLanguage(languageText))==='ar';
   const clarify=(value:string):AgentDecision=>({action:'clarify',reason:'nearest_branch_location',text:value,sources:[]});
   const semantic=context.type==='location'||coordinates(text)||/^https:\/\//.test(text)?'':groundedSemanticOrigin(text,originHint);
   let query=context.type==='location'
@@ -155,6 +155,24 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
     return position?{...entry,position}:null;
   }));
   const mapped=located.filter((v):v is NonNullable<typeof v>=>v!==null);
+  // Some saved Maps links are place pages without coordinates. Locate those
+  // branches approximately by their saved city so a branch in the customer's
+  // own city is not omitted: prefer confirmed pins of other branches in the
+  // same saved city, and only otherwise ask the bounded area geocoder.
+  const approximate=new Set<string>();
+  if(mapped.length){
+    const anchors=mapped.map(entry=>entry.position);
+    const cityKey=(source:KnowledgeSource)=>normalizeIntent(branchData(source)?.city??'').trim();
+    const fallback=await Promise.all(candidates.slice(0,32).filter((_,index)=>!located[index]).map(async entry=>{
+      const city=branchData(entry.source)?.city?.trim();if(!city)return null;
+      const siblings=mapped.filter(item=>cityKey(item.source)===cityKey(entry.source));
+      if(siblings.length)return {...entry,position:{latitude:siblings.reduce((sum,item)=>sum+item.position.latitude,0)/siblings.length,
+        longitude:siblings.reduce((sum,item)=>sum+item.position.longitude,0)/siblings.length}};
+      const area=await locations.area(city,anchors);
+      return area?{...entry,position:{latitude:area.latitude,longitude:area.longitude}}:null;
+    }));
+    for(const entry of fallback)if(entry){mapped.push(entry);approximate.add(entry.source.id);}
+  }
   const serviceSources=[...(btc?.sources??[]),...(repair?.sources??[])];
   if(!mapped.length)return {action:'answer',reason:'approved_knowledge',sources:[...serviceSources,...candidates.slice(0,32).map(c=>c.source)].map(sourceRef),text:ar
     ?'إحداثيات الفروع الدقيقة غير متاحة للمقارنة حاليًا، لذلك لا يمكنني تحديد الفرع الأقرب بدقة. اكتب اسم الفرع المطلوب لعرض عنوانه ورابط الموقع المتاح.'
@@ -167,14 +185,17 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   if(!origin)return clarify(ar?'لم أتمكن من تحديد المنطقة بشكل مؤكد. أرسل موقعك عبر واتساب أو رابط دبوس Google Maps لأقارن المسافات بدقة.'
     :'I couldn’t identify the area unambiguously. Please share your WhatsApp location or a Google Maps pin so I can compare distances.');
   const ranked=mapped.map(m=>({...m,distance:distanceKm(origin,m.position)})).sort((a,b)=>a.distance-b.distance||a.name.localeCompare(b.name));
-  const nearest=ranked[0],closest=ranked.slice(0,3),shown=orderedBranchSources(closest.map(item=>item.source)).map(source=>closest.find(item=>item.source.id===source.id)!),complete=mapped.length===expected;
-  const serviceName=repair?(ar?'للصيانة والعناية الفنية':'maintenance'):product==='btc'?'BTC':ar?'للمجوهرات':'jewelry';
-  const intro=ar?`الأقرب لخدمة ${serviceName} حسب المسافة المباشرة هو ${nearest.name} (${nearest.distance.toFixed(1)} كم). وهذه الخيارات القريبة مرتبة حسب قائمة الفروع${area?' من مركز المنطقة تقريبًا':''}:`
-    :`The closest ${serviceName} option by straight-line distance is ${nearest.name} (${nearest.distance.toFixed(1)} km). These nearby options follow the branch-menu order${area?' from the approximate area centre':''}:`;
-  const caveat=ar?'هذه مسافات مباشرة، وليست مسافات قيادة أو أوقات وصول.':'These are straight-line distances, not driving distances or travel times.';
-  const coverage=complete?'':ar?'تشمل المقارنة الفروع ذات المواقع المؤكدة فقط. قد يوجد فرع أقرب ضمن الفروع التي لا تتوفر إحداثياتها.'
-    :'This comparison includes only branches with confirmed coordinates. A branch with missing location data could be closer.';
-  const lines=numberedBranchLines(shown.map(m=>`${m.name}${branchData(m.source)?.city?` — ${branchData(m.source)!.city}`:''} — ${m.distance.toFixed(1)} ${ar?'كم':'km'}`));
+  // Closest first: the list order is the answer to "which is nearest?".
+  const nearest=ranked[0],shown=ranked.slice(0,3),complete=mapped.length===expected;
+  const serviceName=repair?(ar?'للصيانة':'maintenance'):product==='btc'?(ar?'لخدمة BTC والسبائك':'BTC / bullion'):ar?'للمجوهرات':'jewelry';
+  const km=(value:number)=>value<1?(ar?'أقل من 1 كم':'less than 1 km'):`${value.toFixed(1)} ${ar?'كم':'km'}`;
+  const intro=ar?`أقرب فرع ${serviceName} ${area?'لمنطقتك':'لموقعك'} هو ${nearest.name}، على بعد ${approximate.has(nearest.source.id)||area?'حوالي ':''}${km(nearest.distance)}.\n\nدي أقرب الفروع${area?' من مركز المنطقة تقريبًا':''}:`
+    :`The nearest ${serviceName} branch to ${area?'your area':'you'} is ${nearest.name}, ${approximate.has(nearest.source.id)||area?'about ':''}${km(nearest.distance)} away.\n\nHere are the closest options${area?' from the approximate area centre':''}:`;
+  const caveat=ar?`المسافات بخط مستقيم وليست مسافة الطريق${approximate.size?'، والمسافات المعلّمة (تقريبي) تقديرية لعدم توفر موقع دقيق للفرع':''}.`
+    :`Distances are straight-line, not driving distances${approximate.size?'. Those marked (approx.) are estimates because the branch has no exact pin':''}.`;
+  const coverage=complete?'':ar?'بعض الفروع غير مشمولة في المقارنة لعدم توفر موقعها، وقد يكون أحدها أقرب.'
+    :'Some branches without location data are not included, and one of them could be closer.';
+  const lines=numberedBranchLines(shown.map(m=>`${m.name}${branchData(m.source)?.city?.trim()?` — ${branchData(m.source)!.city.trim()}`:''} — ${km(m.distance)}${approximate.has(m.source.id)?(ar?' (تقريبي)':' (approx.)'):''}`));
   return {action:'answer',reason:'approved_knowledge',sources:[...new Map([...serviceSources,...candidates.slice(0,32).map(c=>c.source)].map(s=>[s.id,s])).values()].map(sourceRef),text:[intro,lines.join('\n'),caveat,coverage,
     ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع'+(product==='btc'?' ورقم خدمة BTC.':'.')
       :'Type a branch number or name to receive its full address and location link'+(product==='btc'?' and BTC phone number.':'.'),

@@ -1,8 +1,9 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
-import {activeBranchRecord,branchData,productIntent,sourceRef,bullionPattern,contextualBranchRecords,branchReplyArabic,numberedBranchLines} from './branch-dialogue';
+import {activeBranchRecord,branchData,productIntent,sourceRef,bullionPattern,contextualBranchRecords,branchReplyArabic,numberedBranchLines,branchDetailText,orderedBranchSources} from './branch-dialogue';
 import {branchScope,isBranchSource,normalizeIntent,locationWords,matchingBranches} from './branch-scope';
 import {knowledgeGap} from './knowledge-gap';
+import {arabicSchedule} from './language';
 
 interface BtcEntry {name:string;phone:string;hours?:string;sourceId?:string}
 interface BtcCatalog {entries:BtcEntry[];hours:string[];sources:KnowledgeSource[]}
@@ -92,15 +93,14 @@ function hoursText(hours:string[],ar:boolean){
   return hours.map(line=>{
     const value=line.replace(/^(?:BTC\s+)?(?:working\s+)?hours\s*:\s*/i,'');
     if(!ar)return `BTC service hours: ${value}`;
-    return `مواعيد خدمة BTC: ${value.replace(/daily from/gi,'يوميًا من').replace(/except friday from/gi,'ما عدا الجمعة من')
-      .replace(/\bto\b/gi,'إلى').replace(/\bPM\b/gi,'مساءً').replace(/\bAM\b/gi,'صباحًا')}`;
+    return `مواعيد خدمة BTC: ${arabicSchedule(value)}`;
   }).join('\n');
 }
 function orderedEntries(entries:BtcEntry[],sources:KnowledgeSource[]){
   return entries.map((entry,index)=>({entry,index,order:Math.min(...btcBranchRecords(entry,sources).map(source=>source.branchOrder??Number.MAX_SAFE_INTEGER))}))
     .sort((a,b)=>a.order-b.order||a.index-b.index).map(item=>item.entry);
 }
-function directory(context:MessageContext,catalog:BtcCatalog,sources:KnowledgeSource[],entries=catalog.entries,unlisted=false):AgentDecision {
+function directory(context:MessageContext,catalog:BtcCatalog,sources:KnowledgeSource[],entries=catalog.entries,unlisted=false,unlistedPlace=''):AgentDecision {
   const ar=branchReplyArabic(context);entries=orderedEntries(entries,sources);
   const goldCoins=goldCoinRequest(context.text??'');
   const refs=[...catalog.sources];
@@ -113,7 +113,9 @@ function directory(context:MessageContext,catalog:BtcCatalog,sources:KnowledgeSo
     const serviceHours=entry.hours&&!sharedEntryHours?`\n   ${hoursText([entry.hours],ar)}`:'';
     return `${entry.name}${city?` — ${city}`:''}${serviceHours}`;
   }));
-  const intro=unlisted?(ar?'الفرع ده مش مدرج ضمن فروع BTC المؤكدة. دي الفروع المتاحة لو حابب تختار فرعًا آخر:':'That branch is not currently listed for BTC / bullion service. If you’d like another option, these branches do offer it:')
+  const intro=unlisted?(unlistedPlace
+      ?ar?`خدمة BTC والسبائك غير متاحة حاليًا في فروعنا في ${unlistedPlace}. دي الفروع المتاحة فيها الخدمة:`:`BTC / bullion service is not currently available at our ${unlistedPlace} branches. These branches do offer it:`
+      :ar?'الفرع ده مش مدرج ضمن فروع BTC المؤكدة. دي الفروع المتاحة لو حابب تختار فرعًا آخر:':'That branch is not currently listed for BTC / bullion service. If you’d like another option, these branches do offer it:')
     :goldCoins
       ?ar?'أيوه، جنيهات الذهب متاحة لدى IRAM من خلال خدمة BTC والسبائك في الفروع دي:':'Yes, IRAM offers gold coins through its BTC / bullion service at these branches:'
       :entries.length<catalog.entries.length
@@ -157,6 +159,37 @@ function unavailableAtBranch(context:MessageContext,catalog:BtcCatalog,branch:Kn
       :`BTC / bullion service is not currently listed as available at ${name}. If you’d like, I can show you the branches that do offer it.`};
 }
 
+/**
+ * The customer named a branch or area with no BTC service. When the current
+ * message asks about bullion, say so and point to eligible branches. When the
+ * BTC product was only inherited from earlier turns, answer the location
+ * question itself (the branch or area records) and note the BTC limitation.
+ */
+function btcUnavailableHere(context:MessageContext,catalog:BtcCatalog,sources:KnowledgeSource[],requested:KnowledgeSource[]):AgentDecision {
+  const ar=branchReplyArabic(context),records=orderedBranchSources(requested);
+  const cities=[...new Set(records.map(record=>branchData(record)?.city?.trim()).filter((value):value is string=>!!value))];
+  const place=cities.length===1?cities[0]:'';
+  if(bullionPattern.test(normalizeIntent(context.text??''))){
+    if(records.length===1)return unavailableAtBranch(context,catalog,records[0]);
+    return directory(context,catalog,sources,catalog.entries,true,place);
+  }
+  const refs=[...new Map([...catalog.sources,...records].map(source=>[source.id,source])).values()].map(sourceRef);
+  if(records.length===1){
+    const data=branchData(records[0])!;
+    return {action:'answer',reason:'approved_knowledge',sources:refs,text:[
+      data.address?.trim()?branchDetailText(data,ar):`${data.name.trim()}${data.city?.trim()?` — ${data.city.trim()}`:''}`,
+      ar?'ملاحظة: خدمة BTC والسبائك غير متاحة في هذا الفرع حاليًا.':'Please note: BTC / bullion service is not currently available at this branch.',
+    ].join('\n\n')};
+  }
+  const lines=numberedBranchLines(records.map(record=>{const data=branchData(record)!;return `${data.name.trim()}${data.city?.trim()?` — ${data.city.trim()}`:''}`;}));
+  return {action:'answer',reason:'approved_knowledge',sources:refs,text:[
+    place?(ar?`فروعنا في ${place}:`:`Our branches in ${place}:`):(ar?'دي الفروع المطابقة لطلبك:':'Here are the branches matching your request:'),
+    lines.join('\n'),
+    ar?'خدمة BTC والسبائك غير متاحة في الفروع دي حاليًا. لو حابب أعرض لك الفروع المتاحة فيها الخدمة، أخبرني.':'BTC / bullion service is not currently available at these branches. If you’d like, I can show you the branches that offer it.',
+    ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع.':'Reply with a branch number or name for its full address and location link.',
+  ].join('\n\n')};
+}
+
 /** Directory and branch-detail replies are constructed from source fields; the model cannot add branches or swap phones. */
 export function btcBranchReply(context:MessageContext,sources:KnowledgeSource[]):AgentDecision|null {
   if(productIntent(context)!=='btc')return null;
@@ -171,7 +204,14 @@ export function btcBranchReply(context:MessageContext,sources:KnowledgeSource[])
   if(scope==='none'&&!named.length&&!requestedRecords.length&&!contextualRecords.length&&!goldCoins)return null;
   if(!catalog||!catalog.entries.length)return knowledgeGap(context,'No complete per-branch BTC service settings are enabled. Review the BTC switches, working hours and phone numbers in Branches before directing this customer.');
   const asksAvailability=availabilityQuestion(context.text??'');
-  const active=(asksAvailability||currentBranchFollowUp(context.text??'')||serviceDetailFollowUp(context.text??''))?activeBranchRecord(context,sources):null;
+  // A branch or area named in the latest message is current evidence. Only
+  // without one may a follow-up such as "is it there?" refer to the branch
+  // discussed earlier (Arabic "فيه" also means "is there", e.g. "فيه فروع في
+  // الغردقة؟", and must not reopen a previously selected branch).
+  const followUp=asksAvailability||serviceDetailFollowUp(context.text??'');
+  const active=requestedRecords.length
+    ?requestedRecords.length===1&&followUp?requestedRecords[0]:null
+    :(followUp||currentBranchFollowUp(context.text??''))?activeBranchRecord(context,sources):null;
   if(active){
     const activeEntries=catalog.entries.filter(entry=>btcBranchRecords(entry,sources).some(source=>source.id===active.id));
     if(activeEntries.length===1)return detailsForEntries(context,catalog,activeEntries,sources,asksAvailability);
@@ -184,7 +224,7 @@ export function btcBranchReply(context:MessageContext,sources:KnowledgeSource[])
   let selected=named;
   if(!selected.length&&requestedRecords.length){
     selected=catalog.entries.filter(e=>btcBranchRecords(e,sources).some(s=>requestedRecords.includes(s)));
-    if(!selected.length)return directory(context,catalog,sources,catalog.entries,true);
+    if(!selected.length)return btcUnavailableHere(context,catalog,sources,requestedRecords);
   }
   if(!selected.length&&scope!=='directory'&&/\b(?:phone|number|address|location|hours|details)\b|رقم|تليفون|عنوان|لوكيشن|مواعيد|تفاصيل/.test(normalizeIntent(context.text??''))){
     const previous=[...(context.history??[])].reverse().find(m=>m.role==='user');

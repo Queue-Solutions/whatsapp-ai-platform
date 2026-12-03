@@ -2,7 +2,7 @@ import type {AgentDecision,KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {activeBranchRecord,branchData,sourceRef} from './branch-dialogue';
 import {matchingBranches,normalizeIntent} from './branch-scope';
-import {replyLanguage} from './language';
+import {customerLanguage} from './language';
 
 type ServiceBranch={name?:string;btcEnabled?:boolean;maintenanceEnabled?:boolean};
 
@@ -32,7 +32,7 @@ export function branchServicesReply(context:MessageContext,sources:KnowledgeSour
   const value=source?branchData(source) as unknown as ServiceBranch|null:null;
   if(!source||!value?.name?.trim())return null;
 
-  const ar=replyLanguage(context.text??lastAssistant)==='ar';
+  const ar=customerLanguage(context)==='ar';
   const includeAll=broad||mentioned.maintenance;
   const available=ar?['المجوهرات']:['jewelry'];
   const unavailable:string[]=[];

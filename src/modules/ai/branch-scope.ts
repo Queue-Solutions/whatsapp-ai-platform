@@ -1,6 +1,6 @@
 import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
-import {replyLanguage} from './language';
+import {customerLanguage} from './language';
 import {isProductDifferenceFollowUp,isProductExplanationRequest} from './product-explanation';
 export const normalizeIntent=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[إأآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/سبايك/g,'سبائك');
 const focusedDetail=/\b(?:hours|opening|closing|payment|cards?|delivery|prices?|refund|warranty|parking)\b|(?:مواعيد|ساعات|دفع|فيزا|اسعار|سعر|استرجاع|استبدال|ضمان|ركنه)/;
@@ -72,6 +72,10 @@ function locationWordClose(value:string,target:string){
   return previous[target.length]<=limit;
 }
 export function matchingBranches(text:string,sources:KnowledgeSource[]){
+  return branchMatches(text,sources).sources;
+}
+/** Matching branches plus the strongest evidence tier that selected them. */
+export function branchMatches(text:string,sources:KnowledgeSource[]):{sources:KnowledgeSource[];tier:'name'|'city'|'address'|null}{
   // Arabizi often attaches the Arabic article to a place name (for example,
   // "elmaadi" or "alarkan"). Keep the original token and also compare the
   // article-free form against the live branch catalog rather than maintaining
@@ -99,11 +103,11 @@ export function matchingBranches(text:string,sources:KnowledgeSource[]){
   // extra address words happen to match. Address scoring is only a fallback
   // for records whose city is missing or broader than the requested district.
   const maxName=Math.max(0,...scored.map(item=>item.name));
-  if(maxName)return scored.filter(item=>item.name===maxName).map(item=>item.source);
+  if(maxName)return {sources:scored.filter(item=>item.name===maxName).map(item=>item.source),tier:'name'};
   const cityMatches=scored.filter(item=>item.city>0);
-  if(cityMatches.length)return cityMatches.map(item=>item.source);
+  if(cityMatches.length)return {sources:cityMatches.map(item=>item.source),tier:'city'};
   const maxAddress=Math.max(0,...scored.map(item=>item.address));
-  return maxAddress?scored.filter(item=>item.address===maxAddress).map(item=>item.source):[];
+  return maxAddress?{sources:scored.filter(item=>item.address===maxAddress).map(item=>item.source),tier:'address'}:{sources:[],tier:null};
 }
 export function nearestIntent(context:MessageContext):boolean {
   const text=normalizeIntent(context.text??'');
@@ -145,7 +149,7 @@ export function unsolicitedBranches(context:MessageContext,decision:Pick<AgentDe
   return scope==='none'?(lines.length>0||cited.length>0||named.length>0):(lines.length>1||named.length>1||(cited.length>1&&decision.text.length>500));
 }
 export function scopeClarification(context:MessageContext):AgentDecision {
-  const ar=replyLanguage(context.text??'')==='ar',branchRelated=branchScope(context)==='detail';
+  const ar=customerLanguage(context)==='ar',branchRelated=branchScope(context)==='detail';
   return {action:'clarify',reason:'reply_scope_clarification',sources:[],text:branchRelated
     ? ar?'تقصد أي فرع؟ اكتب اسم الفرع أو المنطقة وسأساعدك مباشرة.':'Which branch do you mean? Share its name or area and I’ll help directly.'
     : ar?'يسعدني مساعدتك. هل استفسارك عن المجوهرات، أو منتجات BTC والسبائك، أو الفروع، أو خدمة أخرى من IRAM؟':'I’ll be happy to help. Is your enquiry about jewelry, BTC / bullion, branches, or another IRAM service?'};

@@ -1,10 +1,10 @@
 import type { AgentDecision } from './contracts';
 import type { MessageContext } from '../messaging/types';
-import { replyLanguage } from './language';
+import {customerLanguage} from './language';
 
 /** A review flag, not a human handoff. Persist it atomically with the reply intent. */
 export function knowledgeGap(context: MessageContext, summary?: string, omittedSources = false): AgentDecision {
-  const ar = replyLanguage(context.text ?? '') === 'ar';
+  const ar = customerLanguage(context) === 'ar';
   const explanation = summary?.trim() || (ar
     ? 'يتطلب السؤال معلومة غير مؤكدة ضمن المعلومات المتاحة للمساعد. يرجى مراجعة السؤال وإضافة إجابة معتمدة.'
     : 'The question needs information that the available sources do not confirm. Review the question and add an approved answer.');

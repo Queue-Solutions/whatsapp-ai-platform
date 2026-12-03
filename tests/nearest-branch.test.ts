@@ -77,7 +77,7 @@ describe('nearest branch conversation',()=>{
   });
   it('uses a native WhatsApp pin without sending it to a geocoder',async()=>{
     const f=fixture(),result=await f.strategy.reply({...base,type:'location',text:'geo:30.09,31.32',history:cityHistory});
-    expect(result.text).toContain('IRAM Korba — Heliopolis — 0.0 km');expect(result.text).not.toContain('area centre');expect(f.locations.area).not.toHaveBeenCalled();
+    expect(result.text).toContain('IRAM Korba — Heliopolis — less than 1 km');expect(result.text).not.toContain('area centre');expect(f.locations.area).not.toHaveBeenCalled();
   });
   it('asks product first, then recovers the origin after the product answer',async()=>{
     const f=fixture();const question=await f.strategy.reply({...base,text:'Nearest branch in Obour city',history:[]});
@@ -90,7 +90,7 @@ describe('nearest branch conversation',()=>{
     const question=await f.strategy.reply({...base,text:original,history:[]});
     expect(question.reason).toBe('branch_product_clarification');
     const result=await f.strategy.reply({...base,text:'مجوهرات',requestKey:'message:jewelry-nearest',history:[{role:'user',content:original},{role:'assistant',content:question.text}]});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — 0.0 كم');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — أقل من 1 كم');
     expect(result.text).not.toContain('فروع المجوهرات:');expect(f.locations.area).not.toHaveBeenCalled();
     expect(f.complete).not.toHaveBeenCalled();expect(f.reserve).not.toHaveBeenCalled();
   });
@@ -98,7 +98,7 @@ describe('nearest branch conversation',()=>{
     const f=fixture();vi.mocked(f.locations.area).mockResolvedValue(null);
     const text=`ايه اقرب فرع مجوهرات لو انا في ${area}؟`;
     const result=await f.strategy.reply({...base,text,requestKey:`message:${area}`,history:[]});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — 0.0 كم');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — أقل من 1 كم');
     expect(f.locations.area).not.toHaveBeenCalled();expect(f.complete).not.toHaveBeenCalled();
   });
   it('returns every eligible BTC branch registered in Tagamo3 before global distance ranking',async()=>{
@@ -119,7 +119,7 @@ describe('nearest branch conversation',()=>{
       {role:'assistant',content:'لم أتمكن من تحديد هذه المنطقة بشكل مؤكد. يرجى إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لمقارنة المسافات.'},
     ];
     const result=await f.strategy.reply({...base,text:'مصر الجديدة',requestKey:'message:area-retry',history});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — 0.0 كم');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — أقل من 1 كم');
     expect(f.locations.area).not.toHaveBeenCalled();expect(f.complete).not.toHaveBeenCalled();
   });
   it('ranks only branches approved for the active maintenance service',async()=>{
@@ -140,18 +140,29 @@ describe('nearest branch conversation',()=>{
       {role:'assistant',content:'مواعيد العناية الفنية والصيانة:\n\nالفروع المتاحة:\n• IRAM Korba\n• IRAM Nox\n• IRAM Zia\n• IRAM Arkan\n• IRAM Alex\n• Hurghada'},
     ];
     const result=await strategy.reply({...base,text:'ايه اقرب واحد ليا لو انا في عين شمس؟',requestKey:'message:maintenance-nearest',history});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('للصيانة والعناية الفنية');expect(result.text).toContain('IRAM الكربه');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('أقرب فرع للصيانة');expect(result.text).toContain('IRAM الكربه');
     expect(result.text).not.toContain('TJH Maadi');expect(result.sources.some(source=>source.id==='jewelry-maadi')).toBe(false);
     expect(locations.area).toHaveBeenCalledWith('عين شمس',expect.any(Array));expect(complete).not.toHaveBeenCalled();expect(reserve).not.toHaveBeenCalled();
   });
   it('includes jewelry-only branches when the customer explicitly switches to jewelry',async()=>{
     const f=fixture(),result=await f.strategy.reply({...base,text:'Nearest jewelry branch in Obour city'});
-    expect(result.text).toContain('Jewelry Only — Obour city — 0.0 km');
+    expect(result.text).toContain('Jewelry Only — Obour city — less than 1 km');
   });
   it('does not silently claim complete coverage with missing branch coordinates',async()=>{
-    const missing={...branches[1],content:JSON.stringify({category:'branch',value:{name:'TJH City Stars',city:'Nasr City',address:'Missing coordinates',mapsUrl:''}})};
+    const missing={...branches[1],content:JSON.stringify({category:'branch',value:{name:'TJH City Stars',city:'',address:'Missing coordinates',mapsUrl:''}})};
     const f=fixture([faq,branches[0],missing]),result=await f.strategy.reply({...base,text:'Obour city',history:cityHistory});
     expect(result.text).toContain('could be closer');expect(result.text).not.toContain('TJH City Stars');
+  });
+  it('locates a branch whose Maps link has no coordinates by its saved city and marks it approximate',async()=>{
+    const alex={id:'alex',kind:'fact' as const,label:'alex',updatedAt:'2026-09-20',content:JSON.stringify({category:'branch',value:{name:'IRAM Alex',city:'Alexandria',address:'10 Syria Street',mapsUrl:'https://maps.app.goo.gl/place-without-coordinates'}})};
+    const area=vi.fn(async(text:string)=>text==='Alexandria'?{label:'Alexandria',latitude:31.2,longitude:29.92}:null);
+    const locations:LocationResolver={pin:vi.fn(async text=>coordinates(text)),area};
+    const complete=vi.fn(),f={complete,strategy:new GroundedStrategy(async()=>[branches[0],branches[2],alex],{reserve:vi.fn(),finish:vi.fn()},{complete},'whatsapp',locations)};
+    const result=await f.strategy.reply({...base,type:'location',text:'geo:31.2289,29.9512',history:[{role:'user',content:'عاوز اعرف اقرب فرع مجوهرات'},{role:'assistant',content:'في أي مدينة أو منطقة تتواجد؟ يمكنك أيضًا إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لتحديد أقرب فرع للمجوهرات.'}]});
+    expect(result.text).toMatch(/^أقرب فرع للمجوهرات لموقعك هو IRAM Alex/);
+    expect(result.text).toContain('1. IRAM Alex — Alexandria');expect(result.text).toContain('(تقريبي)');
+    expect(area).toHaveBeenCalledWith('Alexandria',expect.any(Array));expect(area).not.toHaveBeenCalledWith(expect.stringContaining('31.2289'),expect.anything());
+    expect(f.complete).not.toHaveBeenCalled();
   });
   it('asks for a pin on ambiguous or unavailable geocoding instead of invoking the model',async()=>{
     const f=fixture();vi.mocked(f.locations.area).mockResolvedValue(null);
@@ -217,7 +228,7 @@ describe('semantic routing preserves raw nearest-branch locations',()=>{
   it('passes native WhatsApp coordinates to the pin resolver unchanged',async()=>{
     const f=classifiedFixture('Find the nearest BTC branch using the shared location.');
     const result=await f.strategy.reply({...base,type:'location',text:'geo:30.09,31.32',requestKey:'semantic-native-pin',history:cityHistory});
-    expect(f.locations.pin).toHaveBeenCalledWith('geo:30.09,31.32');expect(result.text).toContain('IRAM Korba — Heliopolis — 0.0 km');
+    expect(f.locations.pin).toHaveBeenCalledWith('geo:30.09,31.32');expect(result.text).toContain('IRAM Korba — Heliopolis — less than 1 km');
     expect(f.locations.area).not.toHaveBeenCalled();expect(f.complete).not.toHaveBeenCalled();
   });
   it('passes a Google Maps short link to the pin resolver unchanged',async()=>{
@@ -225,7 +236,7 @@ describe('semantic routing preserves raw nearest-branch locations',()=>{
     const locations:LocationResolver={pin:vi.fn(async text=>text===link?{latitude:30.09,longitude:31.32}:coordinates(text)),area:vi.fn()};
     const f=classifiedFixture('Find the nearest BTC branch using the provided Google Maps pin.',locations);
     const result=await f.strategy.reply({...base,text:link,requestKey:'semantic-maps-link',history:cityHistory});
-    expect(locations.pin).toHaveBeenCalledWith(link);expect(result.text).toContain('IRAM Korba — Heliopolis — 0.0 km');
+    expect(locations.pin).toHaveBeenCalledWith(link);expect(result.text).toContain('IRAM Korba — Heliopolis — less than 1 km');
     expect(locations.area).not.toHaveBeenCalled();expect(f.complete).not.toHaveBeenCalled();
   });
   it('uses grounded semantic extraction for natural wording and spelling correction',async()=>{

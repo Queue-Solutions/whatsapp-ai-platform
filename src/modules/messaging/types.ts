@@ -64,6 +64,8 @@ export interface MessageContext {
   conversationId: string;
   text: string | null;
   type: string;
+  /** Conversation language pinned by the AI strategy from the customer's own wording. */
+  language?: 'ar'|'en';
 }
 export interface MessagingRepository {
   moderate?(job:MessageJob,result:import('../moderation/provider').ModerationResult):Promise<boolean>;

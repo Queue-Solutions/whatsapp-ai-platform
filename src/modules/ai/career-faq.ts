@@ -3,7 +3,7 @@ import type {MessageContext} from '../messaging/types';
 import {normalizeIntent} from './branch-scope';
 import {sourceRef} from './branch-dialogue';
 import {confirmsCareer,isCareerEnquiry} from './follow-up';
-import {replyLanguage} from './language';
+import {customerLanguage} from './language';
 
 function faq(source:KnowledgeSource):{question:string;answer:string}|null {
   if(source.kind!=='faq')return null;
@@ -20,7 +20,7 @@ function isCareerFaq(source:KnowledgeSource){
 
 function localizedAnswer(answer:string,context:MessageContext){
   const email=answer.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0];
-  if(email&&/\b(?:cv|resume|résumé)\b/i.test(answer))return replyLanguage(context.text??'')==='ar'
+  if(email&&/\b(?:cv|resume|résumé)\b/i.test(answer))return customerLanguage(context)==='ar'
     ? `يسعدنا اهتمامك بالانضمام إلى فريق IRAM. يرجى إرسال السيرة الذاتية إلى بريد الموارد البشرية:\n${email}`
     : `Thank you for your interest in joining IRAM. Please send your CV to the Human Resources email address:\n${email}`;
   return answer.trim();

@@ -26,9 +26,17 @@ export function socialReply(text:string,history:ReadonlyArray<{role:'user'|'assi
     : 'I’m doing well, thank you for asking.\n\nHow may I assist you?'};
   if(isGreeting){
     const returning=history.some(message=>message.role==='assistant');
+    // Return the customer's own salutation first, as a person would.
+    const salutation=/^السلام عليكم/.test(normalized)?'وعليكم السلام ورحمة الله'
+      :/^صباح (?:الخير|النور|الفل)/.test(normalized)?'صباح النور'
+      :/^مساء (?:الخير|النور|الفل)/.test(normalized)?'مساء النور'
+      :/^good morning/.test(normalized)?'Good morning':/^good afternoon/.test(normalized)?'Good afternoon':/^good evening/.test(normalized)?'Good evening':'';
+    const welcome=returning
+      ? ar?`${salutation?`${salutation}، `:''}أهلًا بعودتك إلى IRAM ✨`:salutation?`${salutation}, and welcome back to IRAM ✨`:'Welcome back to IRAM ✨'
+      : ar?`${salutation?`${salutation}، `:''}أهلًا وسهلًا بك في IRAM ✨`:salutation?`${salutation}, and welcome to IRAM ✨`:'Welcome to IRAM ✨';
     return {action:'clarify',reason:'social_greeting',sources:[],text:returning
-      ? ar?'أهلًا بعودتك إلى IRAM ✨\n\nكيف يمكنني مساعدتك اليوم؟':'Welcome back to IRAM ✨\n\nHow may I help today?'
-      : ar?'أهلًا وسهلًا بك في IRAM ✨\n\nيسعدني مساعدتك في أي استفسار عن المجوهرات، ومنتجات BTC والسبائك، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nكيف يمكنني مساعدتك اليوم؟':'Welcome to IRAM ✨\n\nI’m here to help with jewelry, BTC and bullion, branches, maintenance, exchanges and returns.\n\nHow may I help today?'};
+      ? ar?`${welcome}\n\nكيف يمكنني مساعدتك اليوم؟`:`${welcome}\n\nHow may I help today?`
+      : ar?`${welcome}\n\nيسعدني مساعدتك في أي استفسار عن المجوهرات، ومنتجات BTC والسبائك، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nكيف يمكنني مساعدتك اليوم؟`:`${welcome}\n\nI’m here to help with jewelry, BTC and bullion, branches, maintenance, exchanges and returns.\n\nHow may I help today?`};
   }
   if (isThanks) return { action: 'clarify', reason: 'social_thanks', sources: [],
     text: ar ? 'على الرحب والسعة.\n\nيسعدني مساعدتك في أي استفسار آخر يخص IRAM.' : 'You’re welcome.\n\nI’ll be pleased to assist with any other IRAM enquiry.' };

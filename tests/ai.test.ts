@@ -46,7 +46,7 @@ describe('grounded reply strategy', () => {
       expect(result.reason).not.toBe('missing_business_information');expect(result.attentionSummary).toBeUndefined();
       if(action==='unavailable'){
         expect(result).toMatchObject({reason:'answer_not_supported',action:'unavailable'});
-        expect(result.text).toContain('here to assist with IRAM');
+        expect(result.text).toContain('I can help with anything related to IRAM');
         expect(result.text).not.toContain('confirmed information');
       }
     }

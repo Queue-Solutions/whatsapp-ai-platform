@@ -1,6 +1,6 @@
 import type {MessageContext} from '../messaging/types';
 import {normalizeIntent} from './branch-scope';
-import {replyLanguage} from './language';
+import {customerLanguage} from './language';
 import {isProductDifferenceFollowUp} from './product-explanation';
 
 export function isShortAcceptance(text:string){
@@ -25,16 +25,16 @@ export function isProductChoiceContinuation(context:MessageContext){
 export function resolveContinuation(context:MessageContext):MessageContext {
   const previous=[...(context.history??[])].reverse().find(m=>m.role==='assistant')?.content??'';
   if(productPrompt(previous)&&isProductDifferenceFollowUp(context)){
-    const ar=replyLanguage(context.text??'')==='ar';
+    const ar=customerLanguage(context)==='ar';
     return {...context,text:ar?'ما الفرق بين المجوهرات ومنتجات BTC والسبائك؟':'What is the difference between jewelry and BTC / bullion products?'};
   }
   const product=productPrompt(previous)?selectedProduct(context.text??''):null;
   if(product){
-    const ar=replyLanguage(context.text??'')==='ar';
+    const ar=customerLanguage(context)==='ar';
     return {...context,text:product==='jewelry'?(ar?'مجوهرات':'jewelry'):'BTC'};
   }
   if(!isShortAcceptance(context.text??''))return context;
-  const t=normalizeIntent(previous),ar=replyLanguage(context.text??'')==='ar';
+  const t=normalizeIntent(previous),ar=customerLanguage(context)==='ar';
   if(/(?:روابط|اللينك|لينكات|\blinks?\b)/.test(t)&&/(?:اونلاين|اون لاين|انترنت|موقع|online|website|social)/.test(t))
     return {...context,text:ar?'ابعت روابط الشراء أونلاين والموقع الرسمي.':'Send the online shopping and official website links.'};
   if(/(?:فرع|فروع|\bbranch(?:es)?\b)/.test(t)&&/(?:تحب|تحتاج|مساعده|اقرب|هل|would you|do you|can i|want|need|like)/.test(t))

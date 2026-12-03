@@ -1,7 +1,7 @@
 import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {branchScope,normalizeIntent,matchingBranches,locationWords} from './branch-scope';
-import {replyLanguage} from './language';
+import {customerLanguage} from './language';
 
 export const bullionPattern=/\bbtc\b|\bbullion\b|\bgold (?:bars?|coins?)\b|سبائك|سبيكه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
 const jewelryPattern=/\bjewel(?:ry|lery)\b|مجوهرات|مشغولات|الماس|دبل|خواتم/;
@@ -16,6 +16,24 @@ export function productIntent(context:MessageContext):'btc'|'jewelry'|null {
     const assistant=normalizeIntent(message.content);
     if(/فروع المجوهرات|\bjewelry branches\b/.test(assistant))return 'jewelry';
     if(/(?:الفروع المتاحه لخدمه btc|فروع خدمه btc|خدمه btc والسبائك متاحه في الفروع|\bbtc \/ bullion (?:service )?branches\b|\bbranches offering btc \/ bullion\b|\bbranches\b.{0,40}\bbtc \/ bullion service\b|\bbtc \/ bullion service\b.{0,40}\bbranches\b)/.test(assistant))return 'btc';
+  }
+  return null;
+}
+const maintenancePattern=/\b(?:maintenance|repair|repairs|technical care)\b|صيانه|تصليح|اصلاح/;
+/** Which service a numbered directory listed, from its own heading. */
+export function directoryService(content:string):'btc'|'maintenance'|'jewelry' {
+  const text=normalizeIntent(content);
+  if(maintenancePattern.test(text))return 'maintenance';
+  if(bullionPattern.test(text))return 'btc';
+  return 'jewelry';
+}
+/** The service the customer mentioned most recently (latest message first). */
+export function latestServiceContext(context:MessageContext):'btc'|'maintenance'|'jewelry'|null {
+  for(const text of [context.text??'',...(context.history??[]).filter(m=>m.role==='user').map(m=>m.content).reverse()]){
+    const t=normalizeIntent(text);
+    if(maintenancePattern.test(t))return 'maintenance';
+    const btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
+    if(btc&&!jewelry)return 'btc';if(jewelry&&!btc)return 'jewelry';
   }
   return null;
 }
@@ -46,8 +64,7 @@ export const selectionNumber=(text:string)=>{
   return match?Number(match[1]):null;
 };
 export function branchReplyArabic(context:MessageContext){
-  const lastAssistant=[...(context.history??[])].reverse().find(message=>message.role==='assistant')?.content??'';
-  return replyLanguage(selectionNumber(context.text??'')!=null&&lastAssistant?lastAssistant:context.text??'')==='ar';
+  return customerLanguage(context)==='ar';
 }
 function numberedBranchChoices(content:string,sources:KnowledgeSource[]){
   return content.split(/\r?\n/).flatMap(line=>{
@@ -63,7 +80,7 @@ export function displayedBranchSelection(context:MessageContext,sources:Knowledg
   for(const message of [...(context.history??[])].reverse().filter(item=>item.role==='assistant')){
     const choices=numberedBranchChoices(message.content,sources);
     if(choices.length<2)continue;
-    return {number:selectedNumber,total:Math.max(...choices.map(choice=>choice.number)),records:orderedBranchSources(choices.find(choice=>choice.number===selectedNumber)?.records??[])};
+    return {number:selectedNumber,total:Math.max(...choices.map(choice=>choice.number)),records:orderedBranchSources(choices.find(choice=>choice.number===selectedNumber)?.records??[]),directory:message.content};
   }
   return null;
 }
@@ -101,7 +118,7 @@ export function contextualBranchRecords(context:MessageContext,sources:Knowledge
   return active?[active]:[];
 }
 export function productQuestion(context:MessageContext):AgentDecision {
-  return {action:'clarify',reason:'branch_product_clarification',sources:[],text:replyLanguage(context.text??'')==='ar'
+  return {action:'clarify',reason:'branch_product_clarification',sources:[],text:customerLanguage(context)==='ar'
     ?'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC والسبائك؟'
     :'To show you the right branches, are you looking for jewelry or BTC / bullion products?'};
 }
@@ -137,6 +154,15 @@ export function renderBranchAnswer(context:MessageContext,decision:AgentDecision
   if(decision.action!=='answer')return decision;
   const scope=branchScope(context,sources),ar=branchReplyArabic(context);
   const records=orderedBranchSources(sources.filter(s=>branchData(s)&&decision.sources.some(ref=>ref.id===s.id&&ref.kind===s.kind)));
+  if(scope==='directory'&&productIntent(context)==='jewelry'&&records.length===1&&sources.filter(source=>branchData(source)).length>1){
+    // A one-branch "directory" is really an answer: give its location at once
+    // instead of asking the customer to pick from a list of one.
+    const d=branchData(records[0])!;
+    if(d.address?.trim()){
+      const place=d.city?.trim()||d.name.trim();
+      return {...decision,text:`${ar?`أيوه، عندنا فرع في ${place}:`:`Yes — we have a branch in ${place}:`}\n\n${branchDetailText(d,ar,false)}`};
+    }
+  }
   if(scope==='directory'&&productIntent(context)==='jewelry'&&records.length){
     const lines=numberedBranchLines(records.map(s=>{const d=branchData(s)!;return `${d.name.trim()}${d.city?.trim()?` — ${d.city.trim()}`:''}`;}));
     const allCount=sources.filter(source=>branchData(source)).length;
@@ -162,7 +188,7 @@ export function renderBranchAnswer(context:MessageContext,decision:AgentDecision
   return decision;
 }
 
-function branchDetailText(value:Record<string,string>,ar:boolean,acknowledge=true){
+export function branchDetailText(value:Record<string,string>,ar:boolean,acknowledge=true){
   const name=value.name.trim(),city=value.city?.trim(),address=value.address.trim(),mapsUrl=value.mapsUrl?.trim();
   return `${acknowledge?(ar?`أكيد، دي تفاصيل موقع ${name}:\n\n`:`Sure — here are the location details for ${name}:\n\n`):''}${name}${city?` — ${city}`:''}\n\n${address}\n\n${mapsUrl|| (ar?'رابط الموقع غير متاح لهذا الفرع حاليًا.':'A location link is not currently available for this branch.')}`;
 }
@@ -187,9 +213,9 @@ export function directJewelryDirectory(context:MessageContext,sources:KnowledgeS
 }
 
 /** Exact branch or area selections can be answered without waiting for a model or consuming its output budget. */
-export function directBranchDetail(context:MessageContext,sources:KnowledgeSource[]):AgentDecision|null {
+export function directBranchDetail(context:MessageContext,sources:KnowledgeSource[],anyProduct=false):AgentDecision|null {
   const scope=branchScope(context,sources);
-  if(productIntent(context)!=='jewelry')return null;
+  if(!anyProduct&&productIntent(context)!=='jewelry')return null;
   const hoursRequested=requestsBranchHours(context.text??'');
   const displayed=displayedBranchSelection(context,sources);
   if(displayed&&!displayed.records.length){

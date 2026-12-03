@@ -23,7 +23,7 @@ export function pricingReply(context:MessageContext):AgentDecision|null {
   const text=context.text??'';
   const explaining=asksWhy(text)&&recentPriceQuestion(context);
   if(!directPriceQuestion(text)&&!explaining)return null;
-  const ar=replyLanguage(explaining?(context.history??[]).findLast(message=>message.role==='user'&&directPriceQuestion(message.content))?.content??text:text)==='ar';
+  const ar=context.language?context.language==='ar':replyLanguage(explaining?(context.history??[]).findLast(message=>message.role==='user'&&directPriceQuestion(message.content))?.content??text:text)==='ar';
   return {action:'answer',reason:'live_price_information',sources:[],text:explaining
     ?ar
       ?'لأن الأسعار بتتغير باستمرار، فالمساعد الذكي ما يقدرش يعرض سعر حالي بشكل دقيق. تقدر تزور أي فرع من فروع IRAM لمعرفة السعر المحدث وقت الزيارة.'

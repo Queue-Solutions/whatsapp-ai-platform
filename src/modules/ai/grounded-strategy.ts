@@ -1,13 +1,13 @@
 import {continuesNearestBranch,nearestBranchReply} from './nearest-branch';
 import {GeoLocations,type LocationResolver} from './branch-location';
-import {btcBranchReply} from './btc-branches';
+import {btcBranchReply,btcCatalog,btcBranchRecords} from './btc-branches';
 import {technicalFailure,recoverableFailure,RECOVERY_FALLBACK_REASON} from './recovery';
 import {hasUnsupportedLink,offeredLinks} from './approved-links';
-import {needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection} from './branch-dialogue';
+import {needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext} from './branch-dialogue';
 import {resolveContinuation,isProductChoiceContinuation,isShortAcceptance} from './conversation-context';
 import {unsolicitedBranches,scopeClarification,branchScope,normalizeIntent,matchingBranches} from './branch-scope';
 import { detectAttention, summarizeAttention } from './attention-detection';
-import { replyLanguage } from './language';
+import {replyLanguage,customerLanguage,withCustomerLanguage,arabicSchedule} from './language';
 import { socialReply } from './social-reply';
 import type { MessageContext, ReplyStrategy } from '../messaging/types';
 import type { AgentDecision, KnowledgeSource } from './contracts';
@@ -17,7 +17,7 @@ import { selectKnowledge, selectReturnsKnowledge } from './knowledge-selection';
 import { knowledgeGap } from './knowledge-gap';
 import { activeFollowUpReply, beginFollowUp, continueFollowUp, isCareerEnquiry, repeatFollowUp } from './follow-up';
 import {careerFaqReply} from './career-faq';
-import {repairFaqReply} from './repair-faq';
+import {repairFaqReply,repairBranchCatalog,repairBranchRecords} from './repair-faq';
 import {pricingReply} from './pricing';
 import { formatReply, formatBusinessReply, formatBranchReply } from './reply-format';
 import { buildRequest, ModelFailure, type ModelProvider } from './openai';
@@ -27,13 +27,13 @@ import {branchServicesReply} from './branch-services';
 import {isProductDifferenceFollowUp} from './product-explanation';
 export type SourceLoader = (tenant: string) => Promise<KnowledgeSource[]>;
 export function fallback(context: MessageContext, reason: string, action: AgentDecision['action'] = 'unavailable'): AgentDecision {
-  const ar = replyLanguage(context.text ?? '') === 'ar';
+  const ar = customerLanguage(context) === 'ar';
   if(technicalFailure(reason))return {text:'',action:'suppress',reason,sources:[]};
   const text = action === 'handoff'
     ? ar ? 'يتطلب طلبك متابعة شخصية من فريق IRAM. سيتم إيقاف الردود الآلية لهذه المحادثة حتى يتمكن الفريق من مراجعتها والرد عليك.' : 'Your request requires personal attention from the IRAM team. Automated replies will be paused while the team reviews the conversation and responds.'
     : reason === 'answer_not_supported'
-      ? ar ? 'أنا هنا لمساعدتك في كل ما يخص مجوهرات IRAM ومنتجات BTC والسبائك وخدماتنا. كيف يمكنني مساعدتك في تجربتك مع IRAM؟' : 'I’m here to assist with IRAM jewelry, BTC / bullion products and our services. How may I support your IRAM experience?'
-      : ar ? 'هذه المعلومة غير متاحة لدي بشكل مؤكد حاليًا. يرجى توضيح استفسارك أو التواصل مع فريق IRAM مباشرة.' : 'I don’t currently have confirmed information for this request. Please clarify your enquiry or contact the IRAM team directly.';
+      ? ar ? 'أنا هنا لمساعدتك في كل ما يخص IRAM: المجوهرات، ومنتجات BTC والسبائك، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nبماذا يمكنني مساعدتك؟' : 'I can help with anything related to IRAM: jewelry, BTC and bullion, our branches, maintenance, and returns or exchanges.\n\nWhat would you like to know?'
+      : ar ? 'لا تتوفر لديّ معلومة مؤكدة عن هذا الطلب حاليًا. ممكن توضح لي استفسارك أكثر، أو تتواصل مع فريق IRAM مباشرة؟' : 'I don’t have confirmed information about this request at the moment. Could you tell me a little more about what you need, or contact the IRAM team directly?';
   return { text, action, reason, sources: [] };
 }
 function sourcesCurrent(decision: AgentDecision, available: KnowledgeSource[]) {
@@ -44,6 +44,18 @@ function isAgentDecision(value:unknown):value is AgentDecision {
   const decision=value as Partial<AgentDecision>;
   return typeof decision.text==='string'&&typeof decision.action==='string'&&typeof decision.reason==='string'&&Array.isArray(decision.sources);
 }
+/** Media cannot be read yet: say so kindly and invite a typed question. */
+function mediaReply(context:MessageContext):AgentDecision {
+  const kind=context.type==='audio'||context.type==='voice'?'audio':['image','video'].includes(context.type)?'visual':'other';
+  const ar={audio:'شكرًا لرسالتك. لا يمكنني الاستماع إلى الرسائل الصوتية حاليًا، لذا يُرجى كتابة استفسارك وسأساعدك فورًا.',
+    visual:'شكرًا لرسالتك. لا يمكنني عرض الصور أو الفيديوهات حاليًا، لذا يُرجى كتابة استفسارك أو وصف القطعة التي تسأل عنها وسأساعدك فورًا.',
+    other:'شكرًا لرسالتك. يمكنني حاليًا قراءة الرسائل النصية فقط، لذا يُرجى كتابة استفسارك وسأساعدك فورًا.'}[kind];
+  const en={audio:'Thank you for your message. I can’t listen to voice notes at the moment, so please type your question and I’ll be glad to help.',
+    visual:'Thank you for your message. I can’t view photos or videos at the moment, so please type your question or describe the piece you’re asking about and I’ll be glad to help.',
+    other:'Thank you for your message. I can only read text messages at the moment, so please type your question and I’ll be glad to help.'}[kind];
+  const evidence=[context.text??'',...(context.history??[]).map(message=>message.content)].some(text=>/[\u0621-\u064a]|[a-z]{2,}/i.test(text));
+  return {action:'clarify',reason:'unsupported_message',sources:[],text:!evidence?`${ar}\n\n${en}`:customerLanguage(context)==='ar'?ar:en};
+}
 const defaultLocations=new GeoLocations();
 export const AI_RETRY_DELAYS_MS=[3000,7000] as const;
 export const AI_INTENT_TIMEOUT_MS=8000;
@@ -51,16 +63,35 @@ export const AI_ANSWER_TIMEOUT_MS=12000;
 export const AI_RECOVERY_TIMEOUT_MS=8000;
 const defaultRetryDelay=(milliseconds:number)=>new Promise<void>(resolve=>setTimeout(resolve,milliseconds));
 function safeRecoveryFallback(context:MessageContext):AgentDecision {
-  const ar=replyLanguage(context.text??'')==='ar';
+  const ar=customerLanguage(context)==='ar';
   return {action:'clarify',reason:RECOVERY_FALLBACK_REASON,sources:[],text:ar
     ?'وصلتني رسالتك. لم أتمكن من تأكيد الإجابة الآن، لكن يمكنني مساعدتك في المجوهرات، منتجات BTC والسبائك، الفروع، الصيانة، الاسترجاع والاستبدال، أو التواصل مع أحد ممثلي IRAM. اكتب الخدمة التي تريدها وسأكمل معك.'
     :'I received your message. I could not confirm the answer right now, but I can help with jewelry, BTC and bullion, branches, repairs, returns and exchanges, or contacting an IRAM representative. Tell me which service you need and I’ll continue with you.'};
+}
+/**
+ * A number picked from a numbered list follows that list's own service: a BTC
+ * list returns BTC details, a maintenance list adds maintenance hours, and any
+ * other list (or a branch without BTC) returns the saved address and map.
+ */
+function displayedSelectionReply(context:MessageContext,sources:KnowledgeSource[],displayed:NonNullable<ReturnType<typeof displayedBranchSelection>>):AgentDecision|null {
+  const service=directoryService(displayed.directory),record=displayed.records.length===1?displayed.records[0]:null;
+  if(service==='btc'&&(!record||btcCatalog(sources)?.entries.some(entry=>btcBranchRecords(entry,sources).some(source=>source.id===record.id)))){
+    const btc=btcBranchReply(context,sources);if(btc)return btc;
+  }
+  const detail=directBranchDetail(context,sources,true);
+  if(!detail||service!=='maintenance'||!record||detail.action!=='answer')return detail;
+  const entry=repairBranchCatalog(sources)?.entries.find(item=>repairBranchRecords(item,sources).some(source=>source.id===record.id));
+  if(!entry?.hours)return detail;
+  const ar=customerLanguage(context)==='ar';
+  return {...detail,text:`${detail.text}\n\n${ar?'مواعيد الصيانة':'Maintenance hours'}: ${ar?arabicSchedule(entry.hours):entry.hours}`};
 }
 export class GroundedStrategy implements ReplyStrategy {
   constructor(private loadSources: SourceLoader, private ledger: UsageLedger, private provider: ModelProvider,
     private purpose: 'whatsapp'|'acceptance' = 'whatsapp', private locations:LocationResolver=defaultLocations,
     private retryDelay:(milliseconds:number)=>Promise<void>=defaultRetryDelay,private clock:()=>Date=()=>new Date()) {}
-  async reply(context: MessageContext): Promise<AgentDecision> {
+  async reply(original: MessageContext): Promise<AgentDecision> {
+    // Pin the customer's language before any internal rewrite of their text.
+    const context=withCustomerLanguage(original);
     const resolved=resolveContinuation(context);
     let decision=await this.generate(resolved);
     for(let attempt=1;attempt<=2&&context.requestKey&&context.eligible!==false&&recoverableFailure(decision.reason);attempt++){
@@ -109,7 +140,10 @@ export class GroundedStrategy implements ReplyStrategy {
   private async generate(context: MessageContext, recoveryReason?:string, recoveryAttempt=0): Promise<AgentDecision> {
     if (context.eligible === false) return fallback(context, 'ineligible', 'suppress');
     const careerIntent=isCareerEnquiry(context.text??'');
-    if (!['text','location'].includes(context.type) || !context.text?.trim()) return fallback(context, 'unsupported_message');
+    // Reactions and stickers are acknowledgements, not questions: stay quiet
+    // instead of answering an emoji with a "no confirmed information" reply.
+    if (['reaction','sticker'].includes(context.type)) return {text:'',action:'suppress',reason:'non_verbal_message',sources:[]};
+    if (!['text','location'].includes(context.type) || !context.text?.trim()) return mediaReply(context);
     if (!context.requestKey) return fallback(context, 'missing_request_identity');
     if (Buffer.byteLength(context.text, 'utf8') > 3500) return fallback(context, 'message_too_long');
     // Exact standalone greetings and thanks describe the latest turn completely.
@@ -159,8 +193,9 @@ export class GroundedStrategy implements ReplyStrategy {
     // A displayed number is structured conversation state, not a fresh intent
     // for the classifier to reinterpret. Resolve every numeric follow-up against
     // the latest retained directory, including the second, third, or later pick.
-    if(!knowledgeUnavailable&&displayedBranchSelection(context,sources)){
-      const selected=productIntent(context)==='btc'?btcBranchReply(context,sources):directBranchDetail(context,sources);
+    const displayed=knowledgeUnavailable?null:displayedBranchSelection(context,sources);
+    if(displayed){
+      const selected=displayedSelectionReply(context,sources,displayed);
       if(selected)return selected;
     }
     if(!knowledgeUnavailable){
@@ -186,12 +221,18 @@ export class GroundedStrategy implements ReplyStrategy {
       // guessed name to be persisted. Keep collecting without mutating details.
       if(!useClassification&&!matchingBranches(context.text??'',sources).length)return repeatFollowUp(context)??contactReply;
     }
+    // A customer who declined to share details may still send them a moment
+    // later. Validated details reopen the same ticket instead of being ignored.
+    if(useClassification?.intent==='contact_details'&&context.followUp?.state==='declined'){
+      const resumed=continueFollowUp({...context,followUp:{...context.followUp,state:'collecting'}},{validatedName:validatedContactName(useClassification,context.text??'')});
+      if(resumed?.followUp&&(resumed.followUp.name!==context.followUp.name||resumed.followUp.phone!==context.followUp.phone))return resumed;
+    }
     if(useClassification?.intent==='career'){
       if(knowledgeUnavailable)return fallback(context,'knowledge_unavailable');
       return careerFaqReply(context,sources,true)??fallback(context,'career_information_unavailable');
     }
     if(useClassification?.intent==='human_followup'||useClassification?.intent==='complaint'){
-      const existingTicket=activeFollowUpReply(context,useClassification.repeatFollowup?'delayed':'request');
+      const existingTicket=activeFollowUpReply(context,useClassification.repeatFollowup?'delayed':'request',useClassification.intent==='complaint');
       if(existingTicket)return existingTicket;
       const reason=useClassification.intent==='complaint'?'complaint':'human_requested';
       return {...fallback(context,reason,'handoff'),attentionSummary:useClassification.summary||summarizeAttention(context.text,reason),
@@ -211,7 +252,7 @@ export class GroundedStrategy implements ReplyStrategy {
       if(attention)return {...fallback(context,attention,'handoff'),attentionSummary:summarizeAttention(context.text,attention)};
     }
     if(knowledgeUnavailable)return fallback(context,'knowledge_unavailable');
-    if (!sources.length) return knowledgeGap(context, replyLanguage(context.text) === 'ar'
+    if (!sources.length) return knowledgeGap(context, customerLanguage(context) === 'ar'
       ? 'لا توجد معلومات معتمدة منشورة للمساعد. راجع سؤال العميل وأضف المعلومات المطلوبة.'
       : 'No approved business information is published for the assistant. Review the customer’s question and add the required information.');
     const available = sources;
@@ -219,6 +260,12 @@ export class GroundedStrategy implements ReplyStrategy {
     const openNow=branchOpenNowReply(routed,available,this.clock(),context.text);if(openNow)return openNow;
     const repair=repairFaqReply(context,available,useClassification?.intent==='repair');if(repair)return repair;
     const links=offeredLinks(context,available,useClassification?.intent==='online_links');if(links)return links;
+    // "Which branches?" right after a maintenance question means maintenance
+    // branches, even when an older turn mentioned BTC or jewelry.
+    if(branchScope(routed,available)==='directory'&&latestServiceContext(context)==='maintenance'&&useClassification?.intent!=='nearest_branch'
+      &&!matchingBranches(context.text??'',available).length){
+      const maintenance=repairFaqReply(routed,available,true);if(maintenance)return maintenance;
+    }
     if(needsProductQuestion(routed,available))return productQuestion(context);
     // Native coordinates and Maps URLs remain verbatim. A typed-area correction
     // is accepted only through the evidence-grounded validation in the resolver.
@@ -240,7 +287,7 @@ export class GroundedStrategy implements ReplyStrategy {
       : selectKnowledge(routed, available);
     sources = selection.sources;
     if (!sources.length) return useClassification?.intent==='returns'||selection.excludedByScope===available.length
-      ? knowledgeGap(context,replyLanguage(context.text)==='ar'
+      ? knowledgeGap(context,customerLanguage(context)==='ar'
         ? 'طلب العميل يخص الاسترجاع أو الاستبدال، لكن سياسة الاسترجاع المعتمدة غير منشورة للمساعد.'
         : 'The customer asked about a return or exchange, but no approved returns policy is published for the assistant.')
       : fallback(context,'knowledge_selection_empty');
@@ -292,7 +339,7 @@ export class GroundedStrategy implements ReplyStrategy {
     // Never let the model invent a link, even when it names a valid source.
     if (hasUnsupportedLink(decision.text,selected.filter((s):s is KnowledgeSource=>!!s))) decision = fallback(context, 'unsupported_link');
     if (decision.text.length>4096) decision=fallback(context,'context_too_large');
-    if (!usedBranchRecord && replyLanguage(decision.text) !== replyLanguage(context.text)) decision = fallback(context, 'wrong_response_language');
+    if (!usedBranchRecord && replyLanguage(decision.text) !== customerLanguage(context)) decision = fallback(context, 'wrong_response_language');
     decision.usage = { model: AI_MODEL, inputTokens: result.input, outputTokens: result.output, costNano: modelCostNano(result.input,result.output) };
     await this.ledger.finish(context.tenantId, reservation.id, { state: 'completed', input: result.input,
       output: result.output, latency: Date.now()-start, decision, error: null });
