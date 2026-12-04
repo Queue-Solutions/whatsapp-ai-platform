@@ -201,8 +201,11 @@ export class GroundedStrategy implements ReplyStrategy {
     // Preserve the original nearest-branch request when the customer is answering
     // our product question. This must run before the generic product continuation,
     // otherwise a one-word "jewelry" answer incorrectly expands into every branch.
-    if(!knowledgeUnavailable&&continuesNearestBranch(context)){
-      const contextualNearest=await nearestBranchReply(context,sources,this.locations);
+    // When the place cannot be resolved locally, defer to the semantic pass
+    // below (it may correct spelling or locate a wider region) before asking.
+    const nearestContinuation=!knowledgeUnavailable&&continuesNearestBranch(context);
+    if(nearestContinuation){
+      const contextualNearest=await nearestBranchReply(context,sources,this.locations,null,null,{deferUnresolved:!!this.provider.classifyIntent});
       if(contextualNearest)return contextualNearest;
     }
     // A displayed number is structured conversation state, not a fresh intent
@@ -217,7 +220,7 @@ export class GroundedStrategy implements ReplyStrategy {
       const services=branchServicesReply(context,sources);if(services)return services;
     }
     // A product choice answering our own branch-routing question is deterministic context, not a new support intent.
-    if(!knowledgeUnavailable&&isProductChoiceContinuation(context)){
+    if(!knowledgeUnavailable&&!nearestContinuation&&isProductChoiceContinuation(context)){
       const branchDirectory=directJewelryDirectory(context,sources);if(branchDirectory)return branchDirectory;
       const branchDetail=directBranchDetail(context,sources);if(branchDetail)return branchDetail;
     }
@@ -227,6 +230,17 @@ export class GroundedStrategy implements ReplyStrategy {
     const classified=isProductDifferenceFollowUp(context)?null:await this.classifyIntent(context,sources);
     const useClassification=classified&&classified.confidence>=0.6?classified:null;
     const routed=useClassification?contextForIntent(context,useClassification,sources):context;
+    const classifiedProduct=useClassification?.product==='btc'||useClassification?.product==='jewelry'?useClassification.product:null;
+    const classifiedNearest=useClassification?.intent==='nearest_branch';
+    const classifiedOrigin=classifiedNearest
+      ?{evidence:useClassification.originEvidence,query:useClassification.originQuery,latitude:useClassification.originLatitude,longitude:useClassification.originLongitude}:null;
+    // The customer is answering our own nearest-branch question. Finish that
+    // request with the semantic origin unless the classifier confidently found
+    // a different purpose (for example asking for a person instead).
+    if(nearestContinuation&&(!useClassification||['nearest_branch','branch','ambiguous'].includes(useClassification.intent))){
+      const nearest=await nearestBranchReply(context,sources,this.locations,classifiedProduct,classifiedOrigin,{classified:true});
+      if(nearest)return nearest;
+    }
     if(contactReply&&proposedName){
       if(useClassification?.intent==='contact_details'){
         const validated=continueFollowUp(context,{validatedName:validatedContactName(useClassification,context.text??'')});
@@ -284,10 +298,7 @@ export class GroundedStrategy implements ReplyStrategy {
     if(needsProductQuestion(routed,available))return productQuestion(context);
     // Native coordinates and Maps URLs remain verbatim. A typed-area correction
     // is accepted only through the evidence-grounded validation in the resolver.
-    const classifiedProduct=useClassification?.product==='btc'||useClassification?.product==='jewelry'?useClassification.product:null;
-    const classifiedOrigin=useClassification?.intent==='nearest_branch'
-      ?{evidence:useClassification.originEvidence,query:useClassification.originQuery}:null;
-    const nearest=await nearestBranchReply(context,available,this.locations,classifiedProduct,classifiedOrigin);if(nearest)return nearest;
+    const nearest=await nearestBranchReply(context,available,this.locations,classifiedProduct,classifiedOrigin,{classified:classifiedNearest});if(nearest)return nearest;
     // Preserve the customer's current area wording. Product intent can still be
     // inherited from history, while a classifier rewrite must not broaden a
     // Tagamo3/New Cairo request back into the complete BTC directory.

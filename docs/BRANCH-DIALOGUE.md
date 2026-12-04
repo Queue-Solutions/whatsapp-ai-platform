@@ -87,3 +87,26 @@ Personal follow-up tickets no longer disable branch assistance. Once contact col
 - **Nearest branch.** Branches without map coordinates are placed approximately, at the average of pinned branches in the same saved city or at the geocoded city centre, and are marked approximate. Results are sorted by distance.
 - **Non-text messages.** Reactions and stickers receive no reply. Voice notes, images and other media get a short request to write the question in text.
 - **Follow-up tickets.** Standalone “no / لا / لاء” declines contact collection. A complaint about an open ticket gets an apology plus confirmation that the request is already with the IRAM team, without creating a duplicate ticket.
+
+## Nearest-branch continuity and regions (2026-12-04)
+
+- **The original request survives clarifications.** When the customer answers our product question ("jewelry or BTC?") or our location question, the flow walks back through those questions to the original nearest-branch request and reuses the place named there. Example: "nearest branch to Obour" → "jewelry" goes straight to the ranking. It asks for the place again only when none was ever given.
+- **Our own questions are always recognised.** The location-question detector covers every clarification text the nearest flow sends, in both languages. A test generates each one and checks the follow-up is treated as an answer.
+- **Place extraction is phrase-based, not word-listed.**
+  - It takes the place after a proximity phrase: "nearest branch to X", "اقرب فرع (مجوهرات) لمدينة X", "للساحل".
+  - It also takes the place after any location preposition. The last preposition that names a place wins, so a leading "من اقرب فرع" never hides it.
+  - Pronouns ("ليا"), particles ("لو") and product words ("للمجوهرات") are not treated as places.
+- **Bare product choices only.** A reply counts as a product choice only if it contains nothing but the product and filler ("jewelry please", "عايز سبائك بس"). A message that also names a place, "nearest" or a question is a new request. So "اقرب فرع مجوهرات لمدينة العبور" is never turned into the full jewelry directory, even right after a menu that lists both products.
+- **Deferred clarification.** If a continued request's place can't be resolved locally, the semantic classifier runs before the customer is asked again.
+  - The classifier may take the origin evidence from the original request.
+  - The backend still requires that evidence to appear in the customer's own messages. Attached Arabic prefixes are ignored ("للساحل" contains "الساحل").
+- **Wider places.**
+  - The geocoder now accepts governorates, regions, neighbourhoods and similar named places.
+  - It ignores the Arabic definite article when comparing names.
+  - It caches confirmed results for a day.
+- **Regions with no single map place.** Some regions, such as الساحل الشمالي, have no single map place. For these, the classifier returns an approximate centre (`originLatitude`, `originLongitude`; contract `v4`). It is used only when all of these hold:
+  - the geocoder found nothing;
+  - the place is quoted from the customer;
+  - the point lies within 3° of the business's own branches.
+
+  The reply says the distances are from the approximate area centre. Branch facts still come only from the dashboard.

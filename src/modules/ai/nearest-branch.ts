@@ -5,12 +5,14 @@ import {btcCatalog,btcBranchRecords} from './btc-branches';
 import {nearestIntent,normalizeIntent,locationWords,matchingBranches} from './branch-scope';
 import {distanceKm,point,coordinates,type LocationResolver} from './branch-location';
 import {replyLanguage} from './language';
+import {bareProductChoice,productPrompt} from './conversation-context';
 import {knowledgeGap} from './knowledge-gap';
 import {continuesRepairService,repairBranchCatalog,repairBranchRecords} from './repair-faq';
 
-const areaPrompt=/which city or area|tell me your current city or area|share (?:your |a )?(?:whatsapp location|google maps pin)|couldn.t identify (?:that|the) area|انت في انهي مدينه|ابعت.*(?:لوكيشن|موقعك)|لم [اأ]تمكن من تحديد (?:هذه|هذة|تلك)?\s*(?:المنطقه|المنطقة|الموقع)/i;
-const productOnly=/^(?:btc|bullion|jewel(?:ry|lery)|سبائك|السبائك|مجوهرات|المجوهرات)[.!؟? ]*$/i;
-export interface SemanticOrigin {evidence:string;query:string}
+// Must recognise every location question this module asks (see the clarify
+// texts below) in both languages; a test asserts that it does.
+const areaPrompt=/which city or area|tell me your current city or area|share (?:your |a )?(?:whatsapp location|google maps pin)|couldn.t identify (?:that|the) area|انت في انهي مدينه|في [اأ]ي مدين[ةه]|ابعت.*(?:لوكيشن|موقعك)|[اإ]رسال موقعك|لم [اأ]تمكن من تحديد (?:هذه|هذة|تلك)?\s*(?:المنطقه|المنطقة|الموقع)/i;
+export interface SemanticOrigin {evidence:string;query:string;latitude?:number|null;longitude?:number|null}
 function areaAnswer(text:string){return text.length<=120&&!/\?|؟|\b(?:price|cost|buy|refund|hours|job|thanks|yes|no|what|how)\b|سعر|بكام|اشتري|استرجاع|مواعيد|وظيفه|شكرا/.test(normalizeIntent(text));}
 function cleanArea(value:string){
   let result=value.trim();
@@ -25,11 +27,43 @@ function cleanArea(value:string){
     .replace(/^[\s"'“”‘’([{]+|[\s"'“”‘’\])}.،,!?؟:;؛-]+$/g,'').trim();
   return /^(?:me|here|مني|هنا)$/i.test(result)?'':result;
 }
+/** "nearest branch to X" / "اقرب فرع (مجوهرات) لمدينة X" / "للساحل": the place after the proximity phrase. */
+function proximityTarget(text:string){
+  const english=text.match(/\b(?:nearest|closest)\b(?:\s+[\w'-]+){0,4}?\s+to\s+(?!me\b|you\b|us\b|my\s+location\b)(.+?)(?=\s+(?:what|which|where|please|and\s+i|so\s+i)\b|[?؟!,.]|$)/i);
+  if(english)return english[1];
+  const arabic=text.match(/(?:اقرب|أقرب)(?:\s+[^\s?؟!]+){0,3}?\s+ل(ل?)([^\s?؟!]+)([^?؟!]*?)(?=\s+(?:ايه|فين|ازاي|ازاى|عايز|عاوز|محتاج|ممكن)(?:\s|$)|[?؟!،,.]|$)/);
+  if(!arabic)return '';
+  // ل + ال is written لل: restore the article ("للساحل" -> "الساحل").
+  const first=arabic[1]?`ال${arabic[2]}`:arabic[2];
+  // "ليا/لينا/لو" are pronouns or particles and "للمجوهرات/لخدمة" name the product, not a place.
+  if((!arabic[1]&&arabic[2].length<3)||/^(?:يا|ينا|يك|يكي|كم|كو|هم|ها|سه)$/.test(arabic[2])||/^(?:ال)?(?:خدم[ةه]|مجوهرات|سبائك|سبايك|صيان[ةه]|منتجات|فرع|فروع)$/.test(first))return '';
+  return `${first}${arabic[3]}`;
+}
+const arabicStop=/^(?:ايه|إيه|فين|ازاي|ازاى|اقرب|أقرب|عايز|عاوز|محتاج|ممكن|فرع|فروع|الفرع|فضلك|حضرتك|لو|و)$/;
+/**
+ * The place after an Arabic location preposition ("لو انا في X", "قريب من X").
+ * Every preposition is tried and the last one naming a place wins, so a
+ * leading "من اقرب فرع" never hides the place that follows it.
+ */
+function arabicPlace(text:string){
+  const found:string[]=[];
+  for(const match of text.matchAll(/(?:^|\s)(?:(?:انا|اني)\s+)?(?:في|من|عند|قريب\s+من|جنب)\s+/g)){
+    const words:string[]=[];
+    for(const word of text.slice((match.index??0)+match[0].length).split(/\s+/)){
+      const clean=word.replace(/[?؟!،,.]+$/,'');
+      if(!clean||arabicStop.test(clean)||words.length>=6)break;
+      words.push(clean);if(clean!==word)break;
+    }
+    if(words.length)found.push(words.join(' '));
+  }
+  return found.at(-1)??'';
+}
 function inlineArea(text:string){
+  const near=proximityTarget(text);if(cleanArea(near))return cleanArea(near);
   const english=text.match(/\b(?:(?:i(?:'m|\s+am)\s+)?(?:located\s+)?(?:in|from|at|near|around)|close\s+to)\s+(.+?)(?=\s+(?:what|which|where|who|how|would|could|can|should|and\s+i|so\s+i)\b|[?؟!]|$)/i);
-  const arabic=text.match(/(?:^|\s)(?:(?:انا|اني)\s+)?(?:في|من|عند|قريب\s+من|جنب)\s+(.+?)(?=\s+(?:ايه|فين|ازاي|ازاى|اقرب|أقرب|عايز|عاوز|محتاج|ممكن)\b|[?؟!]|$)/i);
+  const arabic=arabicPlace(text);
   const arabicDestination=text.match(/(?:^|\s)لل\s*(.+?)(?=\s+(?:ايه|فين|ازاي|ازاى|اقرب|أقرب|عايز|عاوز|محتاج|ممكن)\b|[?؟!]|$)/i);
-  return cleanArea(english?.[1]??arabic?.[1]??arabicDestination?.[1]??'');
+  return cleanArea(english?.[1]??(arabic||arabicDestination?.[1]||''));
 }
 function areaReply(text:string){
   return inlineArea(text)||cleanArea(text);
@@ -38,6 +72,11 @@ function normalizedEvidence(value:string){
   return value.normalize('NFKC').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي')
     .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 }
+/** Evidence comparison that ignores attached Arabic prefixes: "للساحل" contains "الساحل". */
+function looseEvidence(value:string){
+  return normalizedEvidence(value).split(' ').map(word=>word.length>3?word.replace(/^(?:[وفبك])?(?:ال|لل|ل)/,''):word).join(' ');
+}
+const quotes=(messages:string[],evidence:string)=>{const key=looseEvidence(evidence);return !!key&&messages.some(message=>looseEvidence(message).includes(key));};
 function editDistanceWithin(value:string,target:string,limit:number){
   if(value===target)return true;
   if(Math.abs(value.length-target.length)>limit)return false;
@@ -53,10 +92,11 @@ function editDistanceWithin(value:string,target:string,limit:number){
   }
   return previous[target.length]<=limit;
 }
-function groundedSemanticOrigin(message:string,hint?:SemanticOrigin|null){
+/** Accept a classifier origin only when its evidence is visibly in one of the customer's own messages. */
+function groundedSemanticOrigin(messages:string[],hint?:SemanticOrigin|null){
   if(!hint?.evidence.trim()||!hint.query.trim()||hint.evidence.length>160||hint.query.length>120)return '';
-  const messageKey=normalizedEvidence(message),evidenceKey=normalizedEvidence(hint.evidence),queryKey=normalizedEvidence(hint.query);
-  if(!evidenceKey||!queryKey||!messageKey.includes(evidenceKey)||!/\p{L}/u.test(queryKey))return '';
+  const evidenceKey=normalizedEvidence(hint.evidence),queryKey=normalizedEvidence(hint.query);
+  if(!evidenceKey||!queryKey||!quotes(messages,hint.evidence)||!/\p{L}/u.test(queryKey))return '';
   if(/https?:|geo:|@|[-+]?\d+\.\d+\s*,/i.test(hint.query))return '';
   const comparable=(value:string)=>value.replace(/\b(?:city|town|district|of|the|al|el)\b|مدينه|مدينة|منطقة|المنطقه|المنطقة/g,'').replace(/\s+/g,'');
   const evidence=comparable(evidenceKey),query=comparable(queryKey),limit=Math.max(2,Math.floor(Math.max(evidence.length,query.length)*.25));
@@ -76,37 +116,75 @@ function approvedAreaOrigin(query:string,mapped:Array<{source:KnowledgeSource;po
   return {label:query,latitude:matches.reduce((sum,entry)=>sum+entry.position.latitude,0)/matches.length,
     longitude:matches.reduce((sum,entry)=>sum+entry.position.longitude,0)/matches.length};
 }
+/** The classifier's place is quoted from the customer's own words and is the place being resolved. */
+function evidencedPlace(messages:string[],hint:SemanticOrigin|null|undefined,query:string){
+  const evidence=looseEvidence(hint?.evidence??''),place=looseEvidence(query);
+  if(!evidence||!place||!quotes(messages,hint?.evidence??''))return false;
+  return place===looseEvidence(hint?.query??'')||place.includes(evidence)||evidence.includes(place);
+}
+/** The classifier's approximate centre, accepted only inside the branches' own region (±3°). */
+function semanticCentre(hint:SemanticOrigin|null|undefined,branches:Array<{latitude:number;longitude:number}>,label:string){
+  const position=point(hint?.latitude,hint?.longitude);
+  if(!position||!branches.length||(position.latitude===0&&position.longitude===0))return null;
+  const lats=branches.map(p=>p.latitude),lons=branches.map(p=>p.longitude);
+  const inside=position.latitude>=Math.min(...lats)-3&&position.latitude<=Math.max(...lats)+3&&position.longitude>=Math.min(...lons)-3&&position.longitude<=Math.max(...lons)+3;
+  return inside?{...position,label}:null;
+}
+/**
+ * The customer's earlier turns that the current message continues, walking
+ * back through our own clarifying questions (product choice, location) to the
+ * original nearest-branch request. Most recent first; empty when the current
+ * message does not answer such a question.
+ */
+export function pendingNearestTurns(history:NonNullable<MessageContext['history']>):string[]{
+  const turns:string[]=[];
+  for(let index=history.length-1;index>=1&&turns.length<3;index-=2){
+    const assistant=history[index],user=history[index-1];
+    if(assistant.role!=='assistant'||user.role!=='user'||!(areaPrompt.test(assistant.content)||productPrompt(assistant.content)))break;
+    turns.push(user.content);
+    if(user.content.startsWith('geo:')||nearestIntent({tenantId:'',conversationId:'',type:'text',text:user.content,history:history.slice(0,index-1)}))return turns;
+  }
+  return [];
+}
+function continuation(context:MessageContext){
+  const text=context.text??'',history=context.history??[];
+  const lastAssistant=[...history].reverse().find(m=>m.role==='assistant')?.content??'';
+  const pending=pendingNearestTurns(history);
+  const answeringArea=areaPrompt.test(lastAssistant)&&(areaAnswer(text)||!!coordinates(text)||/^https:\/\//.test(text));
+  const answeringProduct=pending.length>0&&productPrompt(lastAssistant)&&!!bareProductChoice(text);
+  return {pending,answeringArea,answeringProduct};
+}
 /** True only when the current message answers a nearest-branch question already asked by the assistant. */
 export function continuesNearestBranch(context:MessageContext){
-  const text=context.text??'',history=context.history??[];
-  const lastAssistant=[...history].reverse().find(m=>m.role==='assistant')?.content??'';
-  const previousUser=[...history].reverse().find(m=>m.role==='user')?.content??'';
-  const answeringArea=areaPrompt.test(lastAssistant)&&(areaAnswer(text)||!!coordinates(text)||/^https:\/\//.test(text));
-  const answeringProduct=productOnly.test(normalizeIntent(text).trim())&&/jewelry|مجوهرات/i.test(lastAssistant)
-    &&(nearestIntent({...context,text:previousUser,history:history.slice(0,-2)})||previousUser.startsWith('geo:'));
+  const {answeringArea,answeringProduct}=continuation(context);
   return answeringArea||answeringProduct||(continuesRepairService(context)&&nearestIntent(context));
 }
+export interface NearestOptions {
+  /** The semantic classifier identified a nearest-branch request. */
+  classified?:boolean;
+  /** Return null instead of asking for a location, so a later semantic pass can try first. */
+  deferUnresolved?:boolean;
+}
 /** Intercept proximity requests before keyword branch matching or model generation. */
-export async function nearestBranchReply(context:MessageContext,sources:KnowledgeSource[],locations:LocationResolver,productHint?:'btc'|'jewelry'|null,originHint?:SemanticOrigin|null):Promise<AgentDecision|null>{
+export async function nearestBranchReply(context:MessageContext,sources:KnowledgeSource[],locations:LocationResolver,productHint?:'btc'|'jewelry'|null,originHint?:SemanticOrigin|null,options:NearestOptions={}):Promise<AgentDecision|null>{
   const text=context.text??'',history=context.history??[];
-  const lastAssistant=[...history].reverse().find(m=>m.role==='assistant')?.content??'';
-  const previousUser=[...history].reverse().find(m=>m.role==='user')?.content??'';
-  const answeringArea=areaPrompt.test(lastAssistant)&&(areaAnswer(text)||!!coordinates(text)||/^https:\/\//.test(text));
-  const answeringProduct=productOnly.test(normalizeIntent(text).trim())&&/jewelry|مجوهرات/i.test(lastAssistant)
-    &&(nearestIntent({...context,text:previousUser,history:history.slice(0,-2)})||previousUser.startsWith('geo:'));
-  if(!nearestIntent(context)&&context.type!=='location'&&!answeringArea&&!answeringProduct)return null;
+  const {pending,answeringArea,answeringProduct}=continuation(context);
+  if(!nearestIntent(context)&&context.type!=='location'&&!answeringArea&&!answeringProduct&&!options.classified)return null;
   const repairContext=continuesRepairService(context);
-  const product=productHint??(repairContext?'jewelry':productIntent(context));if(!product)return productQuestion(context);
+  const product=productHint??(answeringProduct?bareProductChoice(text):null)??(repairContext?'jewelry':productIntent(context));if(!product)return productQuestion(context);
   const languageText=(context.type==='location'||!!coordinates(text))?[...history].reverse().find(m=>m.role==='user'&&!m.content.startsWith('geo:'))?.content??'':text;
   const ar=(context.language??replyLanguage(languageText))==='ar';
-  const clarify=(value:string):AgentDecision=>({action:'clarify',reason:'nearest_branch_location',text:value,sources:[]});
-  const semantic=context.type==='location'||coordinates(text)||/^https:\/\//.test(text)?'':groundedSemanticOrigin(text,originHint);
-  let query=context.type==='location'
-    ?text
-    :(semantic||answeringArea)
-      ?semantic||areaReply(text)
-      :inlineArea(answeringProduct?previousUser:text);
-  if(answeringProduct&&previousUser.startsWith('geo:'))query=previousUser;
+  const clarify=(value:string):AgentDecision|null=>options.deferUnresolved?null:({action:'clarify',reason:'nearest_branch_location',text:value,sources:[]});
+  const native=context.type==='location'||!!coordinates(text)||/^https:\/\//.test(text);
+  // The origin, most specific first: a pin or link now, a classifier origin
+  // grounded in the customer's own words, the area typed now, then the place
+  // named in the original request this message continues.
+  const semantic=native?'':groundedSemanticOrigin([text,...pending],originHint);
+  let query=native?text:semantic||(answeringArea?areaReply(text):inlineArea(text));
+  for(const turn of pending){
+    if(query)break;
+    query=turn.startsWith('geo:')?turn:inlineArea(turn);
+  }
   if(!query){
     const known=history.slice(-4).filter(m=>m.role==='user').reverse().find(m=>/^(?:i(?:'m| am)|انا)\s+(?:in|from|في|من)\s+/i.test(m.content));
     if(known)query=inlineArea(known.content);
@@ -180,7 +258,11 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   const pin=await locations.pin(query);
   const approvedArea=pin?null:approvedAreaOrigin(query,mapped);
   const externalArea=pin||approvedArea?null:await locations.area(query,mapped.map(m=>m.position));
-  const area=approvedArea??externalArea;
+  // Regions such as a coastline are not single map places. As a last resort,
+  // use the classifier's approximate centre of the grounded place, only when it
+  // lies near the business's own branches. It is reported as approximate.
+  const semanticArea=pin||approvedArea||externalArea||native||!evidencedPlace([text,...pending],originHint,query)?null:semanticCentre(originHint,mapped.map(m=>m.position),query);
+  const area=approvedArea??externalArea??semanticArea;
   const origin=pin??area;
   if(!origin)return clarify(ar?'لم أتمكن من تحديد المنطقة بشكل مؤكد. أرسل موقعك عبر واتساب أو رابط دبوس Google Maps لأقارن المسافات بدقة.'
     :'I couldn’t identify the area unambiguously. Please share your WhatsApp location or a Google Maps pin so I can compare distances.');

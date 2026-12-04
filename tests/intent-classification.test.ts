@@ -39,7 +39,7 @@ describe('semantic intent classification',()=>{
     expect(request.instructions).toContain('statement such as "I sent it before" / "ارسلت من قبل" is not a name');
     expect(request.instructions).toContain('Wanting a return, exchange, cancellation or refund does not by itself prove a complaint');
     expect(request.instructions).toContain('A customer reporting suspected fraud');
-    expect(request.instructions).toContain('originEvidence must be the exact consecutive words copied from the latest customer message');
+    expect(request.instructions).toContain('originEvidence must be the exact consecutive words copied from a customer message');
     expect(request).toMatchObject({model:AI_MODEL,store:false,reasoning:{effort:'none'},max_output_tokens:600});
     expect(request.temperature).toBeUndefined();
     expect(request.text.format.schema.required).toEqual(expect.arrayContaining(['originEvidence','originQuery']));

@@ -1,5 +1,7 @@
 import {describe,it,expect,vi} from 'vitest';
 import {GroundedStrategy} from '../src/modules/ai/grounded-strategy';
+import {continuesNearestBranch,nearestBranchReply} from '../src/modules/ai/nearest-branch';
+import {bareProductChoice} from '../src/modules/ai/conversation-context';
 import {branchScope,matchingBranches} from '../src/modules/ai/branch-scope';
 import {GeoLocations,coordinates,distanceKm,type LocationResolver} from '../src/modules/ai/branch-location';
 import {parseWebhook} from '../src/modules/whatsapp/parser';
@@ -259,5 +261,140 @@ describe('semantic routing preserves raw nearest-branch locations',()=>{
     expect(f.locations.area).toHaveBeenCalledWith('Cairo',expect.any(Array));
     expect(f.locations.area).not.toHaveBeenCalledWith('Obour City',expect.any(Array));
     expect(result.reason).toBe('approved_knowledge');expect(f.complete).not.toHaveBeenCalled();
+  });
+});
+
+describe('nearest-branch requests keep their place across clarifications',()=>{
+  const fresh=()=>{
+    const area=vi.fn(async(text:string)=>({label:text,latitude:30.1914,longitude:31.450548}));
+    const locations:LocationResolver={pin:vi.fn(async text=>coordinates(text)),area};
+    const complete=vi.fn(),reserve=vi.fn();
+    return {area,complete,reserve,strategy:new GroundedStrategy(async()=>[faq,...branches],{reserve,finish:vi.fn()},{complete},'whatsapp',locations)};
+  };
+  it.each([
+    ['طب ايه اقرب فرع لمدينة العبور ؟','مجوهرات','مدينة العبور'],
+    ['عايز اعرف اقرب فرع لطنطا','عايز مجوهرات بس','طنطا'],
+    ['ايه اقرب فرع للساحل الشمالي؟','المجوهرات','الساحل الشمالي'],
+    ['Which is the nearest branch to Zamalek?','Jewelry please','Zamalek'],
+    ['closest store to Shubra please','jewelry','Shubra'],
+    ['ايه اقرب فرع ليا لو انا في المنصورة؟','مجوهرات','المنصورة'],
+  ])('does not ask for the place again after the product answer: %s',async(original,answer,place)=>{
+    const f=fresh(),question=await f.strategy.reply({...base,text:original,requestKey:'q:'+original,history:[]});
+    expect(question.reason).toBe('branch_product_clarification');
+    const result=await f.strategy.reply({...base,text:answer,requestKey:'a:'+original,history:[{role:'user',content:original},{role:'assistant',content:question.text}]});
+    expect(f.area).toHaveBeenCalledWith(place,expect.any(Array));
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).not.toMatch(/فروع المجوهرات عندنا|all our jewelry branches|في أي مدينة|Which city/);
+    expect(f.complete).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['ar','مجوهرات','مدينة العبور'],['ar','BTC','طنطا'],['en','jewelry','Maadi'],['en','BTC','Zamalek'],
+  ])('recognises its own location question (%s, %s) and uses the typed answer',async(language,product,place)=>{
+    const f=fresh(),original=language==='ar'?`عايز اعرف اقرب فرع ${product}`:`What is the nearest ${product} branch?`;
+    const ask=await f.strategy.reply({...base,text:original,requestKey:'ask:'+place,history:[]});
+    expect(ask.reason).toBe('nearest_branch_location');
+    const history:MessageContext['history']=[{role:'user',content:original},{role:'assistant',content:ask.text}];
+    expect(continuesNearestBranch({...base,text:place,history})).toBe(true);
+    const result=await f.strategy.reply({...base,text:place,requestKey:'place:'+place,history});
+    expect(f.area).toHaveBeenCalledWith(place,expect.any(Array));expect(result.reason).toBe('approved_knowledge');expect(f.complete).not.toHaveBeenCalled();
+  });
+  it('recognises every location clarification it can send, in both languages',async()=>{
+    const unresolved:LocationResolver={pin:vi.fn(async text=>coordinates(text)),area:vi.fn(async()=>null)};
+    for(const language of ['ar','en'] as const)for(const product of ['jewelry','btc'] as const)for(const text of [language==='ar'?'اقرب فرع':'nearest branch',language==='ar'?'اقرب فرع لمكان مش معروف':'nearest branch to Nowhereville']){
+      const ask=await nearestBranchReply({...base,language,text,history:[]},[faq,...branches],unresolved,product);
+      expect(ask?.reason).toBe('nearest_branch_location');
+      expect(continuesNearestBranch({...base,language,text:language==='ar'?'مدينة نصر':'Nasr City',history:[{role:'user',content:text},{role:'assistant',content:ask!.text}]})).toBe(true);
+    }
+  });
+  it('walks back through a product question and a location question to the original request',async()=>{
+    const f=fresh(),original='ايه اقرب فرع ليا؟';
+    const productAsk=await f.strategy.reply({...base,text:original,requestKey:'chain:1',history:[]});
+    expect(productAsk.reason).toBe('branch_product_clarification');
+    const history:MessageContext['history']=[{role:'user',content:original},{role:'assistant',content:productAsk.text}];
+    const placeAsk=await f.strategy.reply({...base,text:'مجوهرات',requestKey:'chain:2',history});
+    expect(placeAsk.reason).toBe('nearest_branch_location');
+    history.push({role:'user',content:'مجوهرات'},{role:'assistant',content:placeAsk.text});
+    const result=await f.strategy.reply({...base,text:'مدينة العبور',requestKey:'chain:3',history});
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toMatch(/^أقرب فرع للمجوهرات/);
+    expect(f.area).toHaveBeenCalledWith('مدينة العبور',expect.any(Array));expect(f.complete).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['اقرب فرع مجوهرات لمدينة العبور ؟','مدينة العبور'],
+    ['nearest jewelry branch to Dokki?','Dokki'],
+    ['عايز مجوهرات من اقرب فرع لو انا في المعادي','المعادي'],
+  ])('a full request naming a product is never mistaken for a bare product choice: %s',async(text,place)=>{
+    const f=fresh();
+    for(const menu of ['وصلتني رسالتك. يمكنني مساعدتك في المجوهرات، منتجات BTC والسبائك، الفروع، الصيانة. اكتب الخدمة التي تريدها.',
+      'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC والسبائك؟']){
+      const result=await f.strategy.reply({...base,text,requestKey:'full:'+text+menu.length,history:[{role:'user',content:'hello'},{role:'assistant',content:menu}]});
+      expect(result.reason).toBe('approved_knowledge');expect(result.text).toMatch(/أقرب فرع|nearest jewelry branch/);
+      expect(result.text).not.toMatch(/فروع المجوهرات عندنا|all our jewelry branches/);
+    }
+    expect(f.area).toHaveBeenCalledWith(place,expect.any(Array));
+  });
+  it('tells bare product choices apart from requests that also name a product',()=>{
+    for(const text of ['مجوهرات','المجوهرات','Jewelry please','عايز سبائك بس','No diamonds','BTC','I want bullion','فروع المجوهرات'])expect(bareProductChoice(text)).not.toBeNull();
+    for(const text of ['مجوهرات في المعادي','اقرب فرع مجوهرات','jewelry near Maadi','how much is BTC today','سعر السبائك','عايز اصلح مجوهرات'])expect(bareProductChoice(text)).toBeNull();
+  });
+});
+
+describe('regions and places the map service cannot resolve',()=>{
+  const regional=(evidence:string,query:string,latitude:number|null,longitude:number|null)=>{
+    const area=vi.fn(async()=>null);
+    const locations:LocationResolver={pin:vi.fn(async text=>coordinates(text)),area};
+    const classifyIntent=vi.fn(async()=>({decision:{...classifiedNearest(`nearest branch to ${query}`,evidence,query),product:'jewelry' as const,originLatitude:latitude,originLongitude:longitude},input:180,output:35}));
+    const complete=vi.fn(),reserve=vi.fn(async()=>({status:'new' as const,id:'intent'})),finish=vi.fn();
+    return {area,complete,classifyIntent,strategy:new GroundedStrategy(async()=>branches,{reserve,finish},{complete,classifyIntent},'whatsapp',locations)};
+  };
+  it.each([
+    ['ايه اقرب فرع للساحل الشمالي ؟','الساحل الشمالي','الساحل الشمالي',30.95,28.9],
+    ['What is the nearest jewelry branch to the North Coast?','North Coast','North Coast',30.95,28.9],
+    ['اقرب فرع مجوهرات للعين السخنة','العين السخنة','Ain Sokhna',29.6,32.31],
+    ['اقرب فرع لمحافظة الشرقية','محافظة الشرقية','Sharqia Governorate',30.73,31.72],
+  ])('uses the grounded approximate centre when the map has no single place: %s',async(text,evidence,query,latitude,longitude)=>{
+    const f=regional(evidence,query,latitude,longitude),result=await f.strategy.reply({...base,text,requestKey:'region:'+text,history:[]});
+    expect(f.area).toHaveBeenCalled();expect(result.reason).toBe('approved_knowledge');
+    expect(result.text).toMatch(/من مركز المنطقة تقريبًا|from the approximate area centre/);expect(result.text).not.toContain('OpenStreetMap');
+    expect(f.complete).not.toHaveBeenCalled();
+  });
+  it('ignores coordinates far from every branch, missing coordinates, or a place the customer never typed',async()=>{
+    for(const [text,evidence,latitude,longitude] of [
+      ['ايه اقرب فرع للساحل الشمالي ؟','الساحل الشمالي',48.85,2.35],
+      ['ايه اقرب فرع للساحل الشمالي ؟','الساحل الشمالي',null,null],
+      ['ايه اقرب فرع ليا ؟','الساحل الشمالي',30.95,28.9],
+    ] as const){
+      const f=regional(evidence,evidence,latitude,longitude),result=await f.strategy.reply({...base,text,requestKey:`reject:${text}:${latitude}`,history:[]});
+      expect(result.reason).toBe('nearest_branch_location');expect(f.complete).not.toHaveBeenCalled();
+    }
+  });
+  it('defers an unresolved answer to the semantic pass before asking for a pin again',async()=>{
+    const f=regional('الساحل','الساحل الشمالي',30.95,28.9);
+    const history:MessageContext['history']=[{role:'user',content:'اقرب فرع مجوهرات'},{role:'assistant',content:'في أي مدينة أو منطقة تتواجد؟ يمكنك أيضًا إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لتحديد أقرب فرع للمجوهرات.'}];
+    const result=await f.strategy.reply({...base,text:'الساحل',requestKey:'defer:coast',history});
+    expect(f.classifyIntent).toHaveBeenCalledOnce();expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('تقريبًا');
+  });
+});
+
+describe('area geocoder accepts wider named places',()=>{
+  const feature=(name:string,type:string,lat=30.5,lon=31.5)=>({type:'Feature',geometry:{type:'Point',coordinates:[lon,lat]},properties:{name,type}});
+  it.each([
+    ['الشرقية','الشرقية','state'],
+    ['عبور','العبور','city'],
+    ['El Rehab','Al Rehab','suburb'],
+    ['الدقهلية','الدقهلية','county'],
+  ])('resolves %s against %s (%s)',async(query,name,type)=>{
+    const fetcher=vi.fn().mockResolvedValue(Response.json({features:[feature(name,type)]}));
+    expect(await new GeoLocations(fetcher).area(query,[{latitude:30,longitude:31}])).toMatchObject({latitude:30.5,longitude:31.5});
+    const tags=fetcher.mock.calls[0][0].searchParams.getAll('osm_tag');
+    expect(tags).toEqual(expect.arrayContaining(['place:city','place:state','place:region','place:neighbourhood']));
+  });
+  it('still rejects streets, businesses and look-alike names',async()=>{
+    for(const features of [[feature('طريق الساحل الشمالي','street')],[feature('سى فيو الساحل الشمالي','locality')],[feature('IRAM Store','house')]]){
+      const fetcher=vi.fn().mockResolvedValue(Response.json({features}));
+      expect(await new GeoLocations(fetcher).area('الساحل الشمالي',[{latitude:30,longitude:31}])).toBeNull();
+    }
+  });
+  it('treats a rate-limit page as no result instead of failing the reply',async()=>{
+    const fetcher=vi.fn().mockResolvedValue(new Response('<html>Too many requests</html>',{status:200,headers:{'content-type':'text/html'}}));
+    expect(await new GeoLocations(fetcher).area('Obour',[{latitude:30,longitude:31}])).toBeNull();
   });
 });
