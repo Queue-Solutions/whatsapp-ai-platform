@@ -187,6 +187,28 @@ describe('durable pilot guards',()=>{
   expect(await claim()).toBeUndefined();await expect(prepare(job)).rejects.toThrow('lease');
   expect(await rows("select id from public.messages where direction='outbound'")).toHaveLength(1);
  });
+ it('stores a voice note transcript once, only under the job lease and only on an inbound audio message',async()=>{
+  await authorize();await selectedTurn();await db.exec("update public.message_jobs set state='skipped'");
+  await rows("select public.ingest_moderated_message('9100','voice',$1,null,now(),'audio',null,null,null,'555')",[phone]);
+  await db.exec("update public.messages set moderation_state='clear'");
+  const job=await claim();
+  const record=(lease:string,text:string|null)=>rows<{v:boolean}>('select public.record_voice_transcript($1,$2,$3) as v',[job.id,lease,text]);
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);await db.exec('set role authenticated');
+  await expect(record(job.lease_token,'Synthetic transcript')).rejects.toThrow(/permission denied/);
+  await db.exec('reset role');
+  await expect(record('00000000-0000-4000-8000-000000000000','Synthetic transcript')).rejects.toThrow('Invalid job lease');
+  for(const text of [null,'   ','x'.repeat(16385)])await expect(record(job.lease_token,text)).rejects.toThrow('Invalid transcript');
+  expect((await record(job.lease_token,'Synthetic transcript'))[0].v).toBe(true);
+  expect((await record(job.lease_token,'A second, different transcript'))[0].v).toBe(false);
+  expect(await rows("select body,media_id from public.messages where provider_message_id='voice'")).toEqual([{body:'Synthetic transcript',media_id:'555'}]);
+  // A typed message is never overwritten through this path.
+  await db.query("delete from public.message_jobs where id<>$1",[job.id]);
+  await db.query("update public.message_jobs set inbound_message_id=(select id from public.messages where provider_message_id='selected') where id=$1",[job.id]);
+  expect((await record(job.lease_token,'Synthetic transcript'))[0].v).toBe(false);
+  expect(await rows("select body from public.messages where provider_message_id='selected'")).toEqual([{body:'Synthetic customer turn'}]);
+  await db.query("update public.message_jobs set leased_until=now()-interval '1 second' where id=$1",[job.id]);
+  await expect(record(job.lease_token,'Late transcript')).rejects.toThrow('Invalid job lease');
+ });
  it('stores a WhatsApp Business app reply as outbound history and pauses unsent AI work',async()=>{
   await authorize();const c=await selectedTurn('before-human-app');
   await ingest('queued-for-ai');

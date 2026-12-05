@@ -18,7 +18,9 @@ export class OpenAiModerator implements ContentModerator {
   private connection:WhatsAppConnection;
   constructor(private key:string|undefined,connection:WhatsAppConnection,private fetcher:typeof fetch=fetch){this.connection=connection;}
   async check(context:MessageContext):Promise<ModerationResult>{
-    if(context.type!=='text'&&context.type!=='image')return {state:'clear',categories:[]};
+    // A transcribed voice note is checked like typed text.
+    const transcribed=context.type==='audio'&&!!context.text?.trim();
+    if(context.type!=='text'&&context.type!=='image'&&!transcribed)return {state:'clear',categories:[]};
     const localCategories=localAbuseCategories(context.text);
     if(localCategories.length)return {state:'flagged',categories:localCategories};
     try{

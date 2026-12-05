@@ -120,3 +120,21 @@ Staff can listen to voice notes and audio files in the inbox. Sending voice note
 - Vercel cannot return more than 4.5 MB, so notes over 4 MB (roughly 25+ minutes of voice) show "too long to play here" instead.
 - Voice notes received before this change have no stored media id, so they show "open WhatsApp to listen". Meta keeps media for a limited time, so very old notes show "no longer available on WhatsApp".
 - No database migration is needed: `messages.media_id` already exists.
+
+## The assistant answers voice notes (2026-12-05)
+
+Voice notes are transcribed and answered like the same words typed. Replies stay in text.
+- **Model:** OpenAI `gpt-transcribe` (`TRANSCRIPTION_MODEL` in `src/modules/ai/transcription.ts`). OpenAI recommends it for recorded speech; `whisper-1` and the `gpt-4o-*-transcribe` models shut down on 2027-02-26. The list price was $0.0045 per audio minute on 2026-12-05. It uses the existing `OPENAI_API_KEY`.
+- **Request:** language hints `ar` and `en`, a short context ("usually Egyptian Arabic, sometimes mixed with English; transcribe exactly, do not translate"), and the tenant's published branch names as keyword hints so places are spelled correctly. If OpenAI rejects the keyword list, it retries once without keywords. A 429/5xx is retried once. The whole step is bounded to 20 seconds.
+- **When:** only for a voice note the assistant would answer (eligible chat, not blocked, assistant on). Paused or human-handled chats are never sent to OpenAI. Only in AI reply mode.
+- **Order in the worker:** transcribe → store the transcript → moderation checks the transcript like typed text → normal intent classification and answer.
+- **Storage:** the transcript is saved as the voice note's text by `record_voice_transcript` (service role only, valid job lease, inbound audio with no text yet, at most once). A recovered job reuses it and is never transcribed twice. The audio is never stored or logged.
+- **Inbox:** the transcript appears under the voice note player, labelled "Transcript" (it is automatic and may contain mistakes).
+- **When a note can't be used**, the customer gets a specific reply instead of the old "I can't listen to voice notes":
+  - unclear (silence, noise, nothing understandable): asks them to resend or type;
+  - too long (over 768 KB, roughly 4–6 minutes, or a transcript longer than a message the assistant can answer): asks for a shorter note or a typed question;
+  - unavailable (OpenAI or Meta error, AAC/AMR files OpenAI doesn't accept): asks them to type.
+  These replies follow the customer's language, or show Arabic and English together on a first contact.
+- **Cost guard:** only eligible chats, at most 768 KB per note, at most one transcription per message.
+
+Migration: `20261205160000_voice_transcripts.sql`. Apply it before deploying.

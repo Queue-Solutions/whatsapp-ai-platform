@@ -44,9 +44,10 @@ export async function boundedBody(response:Response,max:number):Promise<Buffer>{
   return Buffer.concat(chunks);
 }
 
-export async function downloadWhatsAppMedia(connection:WhatsAppConnection,mediaId:string|undefined,kind:MediaKind,fetcher:typeof fetch=fetch):Promise<{bytes:Buffer;mime:string}>{
+/** maxBytes can only lower the kind's own limit (e.g. for transcription). */
+export async function downloadWhatsAppMedia(connection:WhatsAppConnection,mediaId:string|undefined,kind:MediaKind,fetcher:typeof fetch=fetch,limits:{maxBytes?:number}={}):Promise<{bytes:Buffer;mime:string}>{
   if(!mediaId||!/^\d{1,100}$/.test(mediaId))throw new Error('Missing media');
-  const policy=POLICIES[kind];
+  const policy={...POLICIES[kind],maxBytes:Math.min(POLICIES[kind].maxBytes,limits.maxBytes??Infinity)};
   const headers={Authorization:`Bearer ${connection.accessToken}`};
   const endpoint=`https://graph.facebook.com/${connection.graphVersion}/${mediaId}?phone_number_id=${connection.phoneNumberId}`;
   const response=await fetcher(endpoint,{headers,signal:AbortSignal.timeout(8000),redirect:'error'});

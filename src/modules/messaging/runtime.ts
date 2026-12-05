@@ -10,6 +10,7 @@ import { OpenAiProvider } from '../ai/openai';
 import { GroundedStrategy } from '../ai/grounded-strategy';
 import { SupabaseUsageLedger } from '../ai/ledger';
 import { KnowledgeRepository } from '../knowledge/repository';
+import { OpenAiTranscriber } from '../ai/transcription';
 export function createMessagingRuntime() {
   const connection=readPilotConnection();
   if(!connection)throw new Error('Pilot is not configured');
@@ -19,5 +20,17 @@ export function createMessagingRuntime() {
     : echoStrategy;
   const repository=new SupabaseMessagingRepository(db,connection.phoneNumberId,connection);
   return {connection,repository,sender:new MetaMessageSender(connection,fetch,reply=>repository.isAllowedIdentity(reply.recipient,[])),strategy,
-    moderator:new OpenAiModerator(process.env.OPENAI_API_KEY,connection)};
+    moderator:new OpenAiModerator(process.env.OPENAI_API_KEY,connection),
+    // Voice notes are transcribed only when the assistant answers (AI mode).
+    transcriber:readAiMode()==='ai'?new OpenAiTranscriber(process.env.OPENAI_API_KEY,connection,tenant=>transcriptionHints(db,tenant)):undefined};
+}
+
+/** Approved branch names help the transcriber spell places correctly. */
+async function transcriptionHints(db:ReturnType<typeof createAdminClient>,tenant:string){
+  const {facts}=await new KnowledgeRepository(db).published(tenant);
+  return facts.flatMap(fact=>{
+    if(fact.category!=='branch'||!fact.value||typeof fact.value!=='object')return [];
+    const name=(fact.value as {name?:unknown}).name;
+    return typeof name==='string'?[name]:[];
+  });
 }

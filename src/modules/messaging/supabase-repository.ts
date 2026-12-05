@@ -99,6 +99,10 @@ export class SupabaseMessagingRepository implements MessagingRepository {
       followUp:activeFollowUp?{state:c.followup_state as 'collecting'|'ready'|'declined',purpose:c.followup_purpose==='career'?'career':undefined,role:c.followup_role,name:c.followup_name,phone:c.followup_phone,
         reason:c.attention_reason==='knowledge_gap'?'missing_business_information':c.attention_reason,summary:c.attention_summary}:undefined};
   }
+  recordTranscript(job:MessageJob,text:string){
+    this.assertJob(job);
+    return this.rpc<boolean>('record_voice_transcript',{p_job:job.id,p_lease:job.lease_token,p_text:text});
+  }
   moderate(job:MessageJob,result:import('../moderation/provider').ModerationResult){
     this.assertJob(job);
     return this.rpc<boolean>('finish_content_check',{p_job:job.id,p_lease:job.lease_token,p_state:result.state,p_categories:result.categories});

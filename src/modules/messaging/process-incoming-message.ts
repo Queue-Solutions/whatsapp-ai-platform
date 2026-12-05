@@ -4,11 +4,20 @@ import type { MessageJob, MessageSender, MessagingRepository, ReplyStrategy } fr
 /** Reusable orchestration; no Next.js, Supabase SDK, or AI provider dependency. */
 export async function processIncomingMessage(job: MessageJob, deps: {
   moderator?: import('../moderation/provider').ContentModerator;
+  transcriber?: import('../ai/transcription').Transcriber;
   repository: MessagingRepository; sender: MessageSender; strategy: ReplyStrategy;
 }): Promise<"sent" | "skipped" | "failed" | "needs_review"> {
   const { repository, sender, strategy } = deps;
   // Errors before prepare leave a recoverable processing lease; no external send occurred.
-  const context = await repository.context(job);
+  let context = await repository.context(job);
+  // A voice note the assistant would answer is transcribed once; a recovered job
+  // reuses the stored transcript. The transcript is moderated like typed text.
+  if(deps.transcriber&&needsTranscript(context)){
+    if(!repository.recordTranscript)throw new Error('Transcript persistence unavailable');
+    const result=context.mediaId?await deps.transcriber.transcribe({tenantId:context.tenantId,mediaId:context.mediaId}):{state:'unavailable' as const};
+    if(result.state==='text'){await repository.recordTranscript(job,result.text);context={...context,text:result.text};}
+    else context={...context,voiceIssue:result.state};
+  }
   if(deps.moderator){
     if(!repository.moderate)throw new Error('Moderation persistence unavailable');
     // Recovered jobs reuse the durable verdict. Blocked customers never invoke the AI.
@@ -29,6 +38,9 @@ export async function processIncomingMessage(job: MessageJob, deps: {
     await repository.fail(job, state, error instanceof SendError ? error.code : "send_or_commit_unknown");
     return state;
   }
+}
+function needsTranscript(context:import('./types').MessageContext){
+  return context.type==='audio'&&!context.text?.trim()&&context.eligible===true&&!context.blocked;
 }
 export async function drainMessages(deps: Parameters<typeof processIncomingMessage>[1], limit = 3, claimWindowMs = 5_000) {
   const results: string[] = [];

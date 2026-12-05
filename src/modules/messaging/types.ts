@@ -66,11 +66,15 @@ export interface MessageContext {
   conversationId: string;
   text: string | null;
   type: string;
+  /** Why a voice note has no transcript, so the reply can say what to do. */
+  voiceIssue?: import('../ai/transcription').VoiceIssue;
   /** Conversation language pinned by the AI strategy from the customer's own wording. */
   language?: 'ar'|'en';
 }
 export interface MessagingRepository {
   moderate?(job:MessageJob,result:import('../moderation/provider').ModerationResult):Promise<boolean>;
+  /** Store a voice note's transcript as its text, under the job lease. */
+  recordTranscript?(job:MessageJob,text:string):Promise<boolean>;
   isAllowedIdentity?(identifier:string,allowed:string[]):Promise<boolean>;
   updateIdentity?(change:IdentityChange):Promise<void>;
   ingestEcho?(echo:OutboundEcho):Promise<void>;

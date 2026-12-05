@@ -59,8 +59,23 @@ function unreadableReply(context:MessageContext):AgentDecision {
   const evidence=(context.history??[]).some(message=>/[\u0621-\u064a]|[a-z]{2,}/i.test(message.content));
   return {action:'clarify',reason:'unsupported_message',sources:[],text:!evidence?`${ar}\n\n${en}`:customerLanguage(context)==='ar'?ar:en};
 }
+/** Voice notes are transcribed; these replies cover notes that could not be. */
+const VOICE_REPLIES={
+  unclear:{ar:'عذرًا، لم أتمكن من فهم الرسالة الصوتية بوضوح. ممكن ترسلها مرة أخرى أو تكتب استفسارك؟',
+    en:'Sorry, I couldn’t make out your voice note clearly. Could you send it again or type your question?'},
+  too_long:{ar:'شكرًا لرسالتك الصوتية. هي أطول من أن أستمع إليها، فممكن ترسل رسالة صوتية أقصر أو تكتب استفسارك؟',
+    en:'Thank you for your voice note. It’s too long for me to listen to, so could you send a shorter one or type your question?'},
+  unavailable:{ar:'عذرًا، لم أتمكن من الاستماع إلى رسالتك الصوتية الآن. يُرجى كتابة استفسارك وسأساعدك فورًا.',
+    en:'Sorry, I couldn’t listen to your voice note just now. Please type your question and I’ll be glad to help.'},
+} as const;
 function mediaReply(context:MessageContext):AgentDecision {
   if(context.type==='unsupported'||context.type==='unknown')return unreadableReply(context);
+  if((context.type==='audio'||context.type==='voice')&&context.voiceIssue){
+    const reply=VOICE_REPLIES[context.voiceIssue];
+    const evidence=[context.text??'',...(context.history??[]).map(message=>message.content)].some(text=>/[\u0621-\u064a]|[a-z]{2,}/i.test(text));
+    // Without any wording to go by, both languages are shown.
+    return {action:'clarify',reason:'unsupported_message',sources:[],text:!evidence?`${reply.ar}\n\n${reply.en}`:customerLanguage(context)==='ar'?reply.ar:reply.en};
+  }
   const kind=context.type==='audio'||context.type==='voice'?'audio':['image','video'].includes(context.type)?'visual':'other';
   const ar={audio:'شكرًا لرسالتك. لا يمكنني الاستماع إلى الرسائل الصوتية حاليًا، لذا يُرجى كتابة استفسارك وسأساعدك فورًا.',
     visual:'شكرًا لرسالتك. لا يمكنني عرض الصور أو الفيديوهات حاليًا، لذا يُرجى كتابة استفسارك أو وصف القطعة التي تسأل عنها وسأساعدك فورًا.',
@@ -158,8 +173,11 @@ export class GroundedStrategy implements ReplyStrategy {
     // Reactions and stickers are acknowledgements, not questions: stay quiet
     // instead of answering an emoji with a "no confirmed information" reply.
     if (['reaction','sticker'].includes(context.type)) return {text:'',action:'suppress',reason:'non_verbal_message',sources:[]};
-    if (!['text','location'].includes(context.type) || !context.text?.trim()) return mediaReply(context);
+    // A transcribed voice note is answered like the same words typed.
+    const transcribed=context.type==='audio'&&!!context.text?.trim();
+    if ((!['text','location'].includes(context.type)&&!transcribed) || !context.text?.trim()) return mediaReply(context);
     if (!context.requestKey) return fallback(context, 'missing_request_identity');
+    if (transcribed&&Buffer.byteLength(context.text, 'utf8') > 3500) return mediaReply({...context,voiceIssue:'too_long'});
     if (Buffer.byteLength(context.text, 'utf8') > 3500) return fallback(context, 'message_too_long');
     // Exact standalone greetings and thanks describe the latest turn completely.
     // Resolve them before classification so stale issue history (or a cached
