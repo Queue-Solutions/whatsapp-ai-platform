@@ -271,6 +271,36 @@ describe('durable pilot guards',()=>{
   expect(await rows('select display_name from public.assistant_approved_recipients where recipient=$1',[phone])).toEqual([{display_name:'Mariam'}]);
   expect(await claim()).toBeDefined();
  });
+ it('guards staff photo replies exactly like text replies and attaches media only while sending',async()=>{
+  await authorize();const c=await selectedTurn();await db.query("update public.conversations set automation_mode='human' where id=$1",[c.id]);
+  const request='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const args=[owner,c.id,request,'Synthetic caption','9100',[phone]];
+  const image=(values:unknown[])=>rows<{v:{state:string;reply?:PreparedReply}}>('select public.prepare_manual_image_reply($1,$2,$3,$4,$5,$6) as v',values);
+  await expect(image([viewer,...args.slice(1)])).rejects.toThrow('access denied');
+  await expect(image([...args.slice(0,5),[second]])).rejects.toThrow('guard');
+  await expect(image([...args.slice(0,3),'x'.repeat(1025),...args.slice(4)])).rejects.toThrow('Invalid reply');
+  const [first]=await image(args);
+  expect(first.v).toMatchObject({state:'new',reply:{tenant_id:tenant,body:'Synthetic caption',recipient:phone}});
+  expect(await rows('select message_type,body,media_id,delivery_status from public.messages where id=$1',[first.v.reply!.outbound_id])).toEqual([{message_type:'image',body:'Synthetic caption',media_id:null,delivery_status:'sending'}]);
+  expect((await image(args))[0].v).toEqual({state:'sending'});
+  await expect(db.query('select public.prepare_manual_reply($1,$2,$3,$4,$5,$6)',args)).rejects.toThrow('identity conflict');
+  await expect(db.query("select public.attach_manual_reply_media($1,'not-a-media-id')",[request])).rejects.toThrow('Invalid media');
+  await db.query("select public.attach_manual_reply_media($1,'123456789')",[request]);
+  await expect(db.query("select public.attach_manual_reply_media($1,'987654321')",[request])).rejects.toThrow('not an image');
+  expect((await rows<{media_id:string}>('select media_id from public.messages where id=$1',[first.v.reply!.outbound_id]))[0].media_id).toBe('123456789');
+  await db.query("select public.finish_manual_reply($1,'sent','wamid.synthetic-photo',null)",[request]);
+  await expect(db.query("select public.attach_manual_reply_media($1,'123456789')",[request])).rejects.toThrow('not sending');
+  const textRequest='ffffffff-ffff-4fff-8fff-ffffffffffff';
+  await rows('select public.prepare_manual_reply($1,$2,$3,$4,$5,$6)',[owner,c.id,textRequest,'Synthetic text','9100',[phone]]);
+  await expect(db.query("select public.attach_manual_reply_media($1,'123456789')",[textRequest])).rejects.toThrow('not an image');
+  const [captionless]=await image([owner,c.id,'abababab-abab-4bab-8bab-abababababab',null,'9100',[phone]]);
+  expect(captionless.v.reply?.body).toBe('');
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);await db.exec('set role authenticated');
+  await expect(image(args)).rejects.toThrow();
+  await expect(db.query("select public.attach_manual_reply_media($1,'1')",[request])).rejects.toThrow();
+  await expect(db.query("select public.prepare_manual_message($1,$2,$3,'text','x','9100',array[$4])",[owner,c.id,request,phone])).rejects.toThrow();
+  await db.exec('reset role');
+ });
  it('protects service-only controls and manual sends with tenant membership and both allowlists',async()=>{
   await authorize();const c=await selectedTurn();await db.query("update public.conversations set automation_mode='human' where id=$1",[c.id]);
   const request='dddddddd-dddd-4ddd-8ddd-dddddddddddd';

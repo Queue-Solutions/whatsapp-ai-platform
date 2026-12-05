@@ -4,7 +4,7 @@ import {useSearchParams} from 'next/navigation';
 import {GapFaqEditor} from './gap-faq-editor';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {KnowledgeEditor,type Membership} from '@/modules/admin/knowledge-editor';
-import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent} from '@/modules/admin/inbox';
+import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent} from '@/modules/admin/inbox';
 
 const filters: {id:InboxFilter;label:string;empty:string}[] = [
   {id:'all',label:'All',empty:'No conversations yet. New WhatsApp messages will appear here.'},
@@ -131,7 +131,12 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
   const [loadedGapMessage,setGapMessage]=useState<InboxMessage|null>(null);
   const [faqTarget,setFaqTarget]=useState<{id:string;question:string}|null>(null);const [faqDirty,setFaqDirty]=useState(false);
   const [text,setText]=useState('');const [attempt,setAttempt]=useState<{id:string;text:string;blocked:boolean}|null>(null);
-  useEffect(()=>{onDraft(!!text||faqDirty);},[text,faqDirty,onDraft]);
+  const [photo,setPhoto]=useState<{blob:Blob;url:string}|null>(null);const photoInput=useRef<HTMLInputElement>(null);
+  useEffect(()=>()=>{if(photo)URL.revokeObjectURL(photo.url);},[photo]);
+  useEffect(()=>{onDraft(!!text||!!photo||faqDirty);},[text,photo,faqDirty,onDraft]);
+  async function choosePhoto(file:File|undefined){if(!file)return;setError('');
+    try{const blob=await prepareReplyImage(file);setPhoto({blob,url:URL.createObjectURL(blob)});setAttempt(null);if(text.length>1024)setNotice('Captions can be up to 1,024 characters. Shorten the text before sending.');}
+    catch(e){setError((e as Error).message);}finally{if(photoInput.current)photoInput.current.value='';}}
   useEffect(()=>{let active=true;if(c.attention_message_id)void repository.attentionMessage(tenant,c.id,c.attention_message_id).then(value=>{if(active)setGapMessage(value);}).catch(e=>{if(active)setError((e as Error).message);});return()=>{active=false;};},[repository,tenant,c.id,c.attention_message_id,reload]);
   useEffect(()=>{let active=true;let running=false;const load=async()=>{if(running)return;running=true;try{const [m,e]=await Promise.all([repository.messages(tenant,c.id,limit),repository.events(tenant,c.id)]);if(active){setMessages(m);setEvents(e);setNow(Date.now());}}catch{if(active)setError('Could not refresh messages. Use Refresh to try again.');}finally{running=false;}};void load();const timer=setInterval(()=>void load(),10000);return()=>{active=false;clearInterval(timer);};},[repository,tenant,c.id,limit,reload]);
   useEffect(()=>{const el=messageList.current;if(!el||!messages.length)return;if(firstMessages.current||el.scrollHeight-el.scrollTop-el.clientHeight<100)el.scrollTop=el.scrollHeight;firstMessages.current=false;},[messages]);
@@ -139,29 +144,29 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
   const canSend=!c.blocked&&canEdit&&c.automation_mode==='human'&&c.attention_state==='in_progress'&&c.status==='open'&&Date.parse(c.last_inbound_at)>now-(23*60+55)*60000;
   async function action(value:AttentionAction){
     const clearsDraft=['resolve','resume'].includes(value);
-    if(clearsDraft&&(text||faqDirty)&&!window.confirm('Discard unsaved changes and continue?'))return false;
+    if(clearsDraft&&(text||photo||faqDirty)&&!window.confirm('Discard unsaved changes and continue?'))return false;
     setBusy(true);onWorking(true);setError('');setNotice('');
     try{
       await repository.attention(c,value);
-      if(clearsDraft){setText('');setAttempt(null);setFaqTarget(null);setFaqDirty(false);}
+      if(clearsDraft){setText('');setPhoto(null);setAttempt(null);setFaqTarget(null);setFaqDirty(false);}
       setNotice(({reply:'You’re replying personally. The assistant stays paused. A reply already being sent may still arrive.',pause:'Assistant paused for this chat. No issue was created.',resolve:'Ticket closed. The assistant is back on for this chat. You can still find it under Resolved.',resume:'Assistant resumed for new messages. Earlier messages will not be replayed.',flag:'Added to Needs attention. The assistant is paused.',complaint:'Marked as a complaint. The assistant is paused.',remove_complaint:'Complaint label removed. The assistant mode has not changed.'})[value]);
       onRefresh();setReload(n=>n+1);return true;
     }catch(e){setError((e as Error).message);onRefresh();return false;}finally{setBusy(false);onWorking(false);}
   }
-  async function send(event:React.FormEvent){event.preventDefault();if(!canSend||busy||!text.trim()||attempt?.blocked)return;
+  async function send(event:React.FormEvent){event.preventDefault();if(!canSend||busy||(!text.trim()&&!photo)||attempt?.blocked||(photo&&text.trim().length>1024))return;
     const pending=attempt??{id:crypto.randomUUID(),text:text.trim(),blocked:false};setAttempt(pending);setBusy(true);onWorking(true);setError('');setNotice('');
-    try{const state=await repository.send(c.id,pending.id,pending.text);
-      if(state==='sent'){setText('');setAttempt(null);setNotice('Reply sent. Delivery status appears below the message.');}
+    try{const state=photo?await repository.sendImage(c.id,pending.id,photo.blob,pending.text):await repository.send(c.id,pending.id,pending.text);
+      if(state==='sent'){setText('');setPhoto(null);setAttempt(null);setNotice(photo?'Photo sent. Delivery status appears below it.':'Reply sent. Delivery status appears below the message.');}
       else{setAttempt({...pending,blocked:true});setNotice(state==='failed'?'Sending failed. Check the message status and resolve the connection before composing another reply.':'This reply may have been sent. Check WhatsApp before composing another reply; it will not be retried automatically.');}
     }catch(e){setAttempt({...pending,blocked:true});setError(`${(e as Error).message} Check the message list before composing another reply.`);}
     finally{setBusy(false);onWorking(false);setReload(n=>n+1);onRefresh();}
   }
   async function resetContext(){
-    const draftWarning=text||faqDirty?' Your unsaved reply or FAQ changes will also be discarded.':'';
+    const draftWarning=text||photo||faqDirty?' Your unsaved reply or FAQ changes will also be discarded.':'';
     if(!window.confirm(`Reset the agent context? Previous messages will remain visible, but the AI will no longer use them.${draftWarning}`))return;
     setBusy(true);onWorking(true);setError('');setNotice('');
     try{
-      await repository.resetContext(c);setText('');setAttempt(null);setFaqTarget(null);setFaqDirty(false);
+      await repository.resetContext(c);setText('');setPhoto(null);setAttempt(null);setFaqTarget(null);setFaqDirty(false);
       setNotice('Agent context reset. The existing transcript is preserved, and the next customer message will be treated as a new conversation.');
       onRefresh();setReload(n=>n+1);
     }catch(e){setError((e as Error).message);onRefresh();}finally{setBusy(false);onWorking(false);}
@@ -196,12 +201,33 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
       {c.followup_purpose!=='career'&&c.followup_state==='ready'&&c.attention_state!=='resolved'&&<p>Contact the customer personally, then mark the conversation resolved.</p>}
     </section>}
     {faqTarget&&<GapFaqEditor key={faqTarget.id} editor={knowledgeEditor} tenant={tenant} messageId={faqTarget.id} question={faqTarget.question} onClose={closeFaq} onPrepare={prepareFaqReply} onDirty={setFaqDirty} onWorking={value=>{setBusy(value);onWorking(value);}}/>}
-    <div ref={messageList} className="message-list" aria-label="Messages">{messages.length>=limit&&limit<500&&<button className="text-button" onClick={()=>setLimit(n=>n+100)}>Load older messages</button>}{!messages.length&&<p className="empty-inbox">No messages to show.</p>}{messages.map(m=><article key={m.id} className={`message-bubble ${m.direction}`}><p dir="auto">{m.body||`[${m.message_type} message]`}</p><div className="message-meta"><time>{formatTime(m.occurred_at)}</time>{m.direction==='outbound'&&<span>{deliveryLabel(m.delivery_status)}</span>}</div></article>)}</div>
-    <div className="reply-area">{!canEdit?<p className="notice">This account has read-only access.</p>:<form onSubmit={send}><label>Your reply<textarea dir="auto" rows={3} maxLength={4096} value={text} onChange={e=>{setText(e.target.value);setAttempt(null);}} disabled={!canSend||busy||!!attempt?.blocked} placeholder={c.attention_state!=='in_progress'?'Choose “Reply personally” to write a reply.':'Write your reply…'}/></label><div className="composer-actions"><span>{c.attention_state!=='in_progress'?'Reply personally pauses the assistant for this conversation.':!canSend?'Wait for a new customer message to reopen the reply window.':'Your reply goes directly to this WhatsApp conversation.'}</span>{attempt?.blocked?<button type="button" className="secondary" onClick={()=>{setAttempt(null);setText('');setNotice('');setError('');}}>Compose another reply</button>:<button className="primary" disabled={!canSend||busy||!text.trim()}>{busy?'Working…':'Send reply'}</button>}</div></form>}
+    <div ref={messageList} className="message-list" aria-label="Messages">{messages.length>=limit&&limit<500&&<button className="text-button" onClick={()=>setLimit(n=>n+100)}>Load older messages</button>}{!messages.length&&<p className="empty-inbox">No messages to show.</p>}{messages.map(m=><article key={m.id} className={`message-bubble ${m.direction}`}>{m.message_type==='image'?<><MessageImage repository={repository} message={m}/>{m.body&&<p dir="auto">{m.body}</p>}</>:<p dir="auto">{m.body||`[${m.message_type} message]`}</p>}<div className="message-meta"><time>{formatTime(m.occurred_at)}</time>{m.direction==='outbound'&&<span>{deliveryLabel(m.delivery_status)}</span>}</div></article>)}</div>
+    <div className="reply-area">{!canEdit?<p className="notice">This account has read-only access.</p>:<form onSubmit={send}>{photo&&<div className="photo-draft">
+        {/* eslint-disable-next-line @next/next/no-img-element -- private blob URL */}
+        <img src={photo.url} alt="Photo to send"/>
+        <button type="button" className="text-button" disabled={busy||!!attempt?.blocked} onClick={()=>{setPhoto(null);setAttempt(null);}}>Remove photo</button></div>}<label>{photo?'Caption (optional)':'Your reply'}<textarea dir="auto" rows={3} maxLength={photo?1024:4096} value={text} onChange={e=>{setText(e.target.value);setAttempt(null);}} disabled={!canSend||busy||!!attempt?.blocked} placeholder={c.attention_state!=='in_progress'?'Choose “Reply personally” to write a reply.':photo?'Add a caption…':'Write your reply…'}/></label>
+      <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/heic,image/heif,image/webp" hidden onChange={e=>void choosePhoto(e.target.files?.[0])}/><div className="composer-actions"><span>{c.attention_state!=='in_progress'?'Reply personally pauses the assistant for this conversation.':!canSend?'Wait for a new customer message to reopen the reply window.':'Your reply goes directly to this WhatsApp conversation.'}</span>{attempt?.blocked?<button type="button" className="secondary" onClick={()=>{setAttempt(null);setText('');setPhoto(null);setNotice('');setError('');}}>Compose another reply</button>:<span className="composer-buttons"><button type="button" className="secondary" disabled={!canSend||busy} onClick={()=>photoInput.current?.click()}>{photo?'Change photo':'Add photo'}</button><button className="primary" disabled={!canSend||busy||(!text.trim()&&!photo)}>{busy?'Working…':photo?'Send photo':'Send reply'}</button></span>}</div></form>}
       {error&&<p className="error" role="alert">{error}</p>}{notice&&<p className="success" role="status">{notice}</p>}
       {!!events.length&&<details className="conversation-activity"><summary>Conversation activity</summary><ul>{events.map(e=><li key={e.id}>{eventLabel(e.event_type)} · {formatTime(e.created_at)}</li>)}</ul></details>}
     </div>
   </section>;
+}
+const imageCache=new Map<string,string|null>();
+/** Loads a WhatsApp photo through the authenticated image route, once per message. */
+function MessageImage({repository,message}:{repository:InboxRepository;message:InboxMessage}){
+  const known=imageCache.get(message.id);
+  const [url,setUrl]=useState<string|null|undefined>(message.media_id?known:null);
+  useEffect(()=>{if(!message.media_id||imageCache.has(message.id))return;let active=true;
+    void repository.image(message.id).catch(()=>null).then(value=>{
+      if(imageCache.size>=150){const [oldest,oldUrl]=imageCache.entries().next().value!;if(oldUrl)URL.revokeObjectURL(oldUrl);imageCache.delete(oldest);}
+      imageCache.set(message.id,value);if(active)setUrl(value);});
+    return()=>{active=false;};},[repository,message.id,message.media_id]);
+  if(url===undefined)return <p className="photo-status">Loading photo…</p>;
+  if(!url)return <p className="photo-status">{message.direction==='outbound'&&!message.media_id?'Photo':'Photo no longer available on WhatsApp'}</p>;
+  return <a className="message-photo" href={url} target="_blank" rel="noopener noreferrer">
+    {/* eslint-disable-next-line @next/next/no-img-element -- private blob URL */}
+    <img src={url} alt={message.body?`Photo: ${message.body}`:'Photo'}/>
+  </a>;
 }
 function formatTime(value:string){return new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 function deliveryLabel(status:string){return ({sending:'Sending',sent:'Sent',delivered:'Delivered',read:'Read',failed:'Failed',needs_review:'Delivery uncertain · check WhatsApp',queued:'Queued'} as Record<string,string>)[status]??status;}

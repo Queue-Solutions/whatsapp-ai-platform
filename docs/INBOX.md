@@ -72,3 +72,27 @@ The owner must monitor the Inbox and fulfill the promised personal follow-up. Th
 3. Check English/Arabic greetings and numbered branch layout, including selection by number and dashboard order. With an approved test recipient, report an issue, send name and phone separately, and confirm the original issue plus contact details in Needs attention. Also send a normal sentence while the name is requested and confirm it is not stored as a name. After the 24-hour acknowledgment, ask a normal branch question and confirm the assistant still answers. Ask for another representative and confirm no duplicate ticket is created; then report that nobody called and confirm the reply is calm, truthful and leaves the original ticket active.
 
 Automated coverage includes tenant isolation, restricted RPC execution, stale work after takeover, duplicate events, uncertain sends, source checks, technical/nonbusiness exclusions, partial/invalid/declined contact details, original issue preservation, resolution/resume, formatting and scoped FAQ identities. UI previews use fictional data and do not send WhatsApp messages. No BSUID or phone-number onboarding changes are included.
+
+## Photos (2026-12-05)
+
+**Viewing customer photos.**
+- Photos customers send (and photos sent from the WhatsApp Business app) now appear in the conversation, with their caption.
+- The browser loads each photo through `/api/dashboard/message-image`. The route verifies the signed-in session and reads the message with the member's own Supabase client, so row-level security limits it to the member's tenant.
+- The photo is then downloaded from Meta with the channel credential: only Meta media hosts, at most 5 MB, JPEG/PNG/WebP. It is served with `private, no-store`.
+- The platform never stores or logs the photo. Meta keeps media only for a limited time, so an old photo shows "Photo no longer available on WhatsApp".
+
+**Sending a photo from Reply personally.**
+- In Reply personally mode, **Add photo** attaches one photo, and the text box becomes an optional caption of up to 1,024 characters.
+- The browser redraws large, wide (over 2048 px), HEIC or WebP photos as a JPEG under 3.5 MB, which keeps uploads below Vercel's request-size limit.
+- The order of steps in `/api/dashboard/reply-image`:
+  1. Verify the session.
+  2. Check the file signature (JPEG/PNG only, at most 4 MB) and the fields.
+  3. Prepare the reply in the database with `prepare_manual_image_reply`.
+  4. Upload the photo to Meta.
+  5. Attach the returned media id (`attach_manual_reply_media`).
+  6. Send it as a WhatsApp image message.
+  7. Record the outcome with `finish_manual_reply`.
+- Text and photo replies share one guarded preparation function, `prepare_manual_message`. It enforces membership, the paused assistant, the 24-hour window, the blacklist, both recipient allowlists and request idempotency for both. The final sender re-checks the recipient.
+- An upload failure is a definite non-send (`failed`). An uncertain send outcome is `needs_review` and is never retried automatically.
+
+Migration: `20261205120000_manual_image_replies.sql`. It must be applied before photo sending works. Text replies keep working either way.

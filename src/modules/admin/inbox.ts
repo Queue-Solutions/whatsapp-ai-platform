@@ -32,7 +32,7 @@ export function waitingLabel(since:string|null,now=Date.now()) {
   return minutes<1?'Waiting just now':minutes<60?`Waiting ${minutes} min`:minutes<1440?`Waiting ${Math.floor(minutes/60)}h ${minutes%60}m`:`Waiting ${Math.floor(minutes/1440)}d ${Math.floor(minutes%1440/60)}h`;
 }
 
-export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;delivery_status:string;occurred_at:string;created_at:string};
+export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;media_id?:string|null;delivery_status:string;occurred_at:string;created_at:string};
 export type InboxEvent = {id:string;event_type:string;created_at:string};
 export type AssistantScope = 'all'|'off'|'selected';
 export type AssistantApprovedRecipient = {recipient:string;displayName:string|null;conversationId:string|null;createdAt:string};
@@ -66,7 +66,7 @@ export class InboxRepository {
     return data.map(c=>{const customer=customers.data.find(x=>x.id===c.customer_id);return {...c,blocked:blocks.data.some(b=>b.customer_id===c.customer_id&&b.state!=='removed'),name:customer?.display_name||(customer?.whatsapp_username?`@${customer.whatsapp_username}`:'WhatsApp customer'),phone:customer?.whatsapp_id??null,username:customer?.whatsapp_username??null};});
   }
   async messages(tenant:string,conversation:string,limit=100):Promise<InboxMessage[]>{
-    const {data,error}=await this.db.from('messages').select('id,direction,body,message_type,delivery_status,occurred_at,created_at')
+    const {data,error}=await this.db.from('messages').select('id,direction,body,message_type,media_id,delivery_status,occurred_at,created_at')
       .eq('tenant_id',tenant).eq('conversation_id',conversation).order('occurred_at',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(limit);
     if(error)throw new Error('Could not load messages.');return data.reverse();
   }
@@ -117,6 +117,22 @@ export class InboxRepository {
     const {error}=await this.db.rpc('remove_assistant_recipient',{p_channel:channelId,p_phone:canonical});
     if(error)throw new Error('Could not remove this number. Check your admin access and try again.');
   }
+  /** A private object URL for a message photo, or null when WhatsApp no longer has it. */
+  async image(messageId:string):Promise<string|null>{
+    const {data,error}=await this.db.auth.getSession();if(error||!data.session)throw new Error('Please sign in again.');
+    const response=await fetch(`/api/dashboard/message-image?message=${encodeURIComponent(messageId)}`,{headers:{Authorization:`Bearer ${data.session.access_token}`},cache:'no-store'});
+    if(!response.ok)return null;
+    return URL.createObjectURL(await response.blob());
+  }
+  async sendImage(conversationId:string,requestId:string,image:Blob,caption:string){
+    const {data,error}=await this.db.auth.getSession();if(error||!data.session)throw new Error('Please sign in again.');
+    const form=new FormData();
+    form.append('conversationId',conversationId);form.append('requestId',requestId);form.append('caption',caption);form.append('image',image,'photo');
+    const response=await fetch('/api/dashboard/reply-image',{method:'POST',headers:{Authorization:`Bearer ${data.session.access_token}`},body:form,signal:AbortSignal.timeout(55000)});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(typeof result.error==='string'?result.error:'Could not send the photo. Refresh to check its status.');
+    return result.state as 'sent'|'sending'|'failed'|'needs_review';
+  }
   async send(conversationId:string,requestId:string,text:string){
     const {data,error}=await this.db.auth.getSession();if(error||!data.session)throw new Error('Please sign in again.');
     const response=await fetch('/api/dashboard/reply',{method:'POST',headers:{Authorization:`Bearer ${data.session.access_token}`,'Content-Type':'application/json'},
@@ -138,4 +154,27 @@ export function egyptMobileDigits(value:string):string{
 export function recipientName(recipient:{displayName:string|null;conversationId:string|null},chats:Array<{id:string;name:string}>):string{
   const profile=chats.find(chat=>chat.id===recipient.conversationId)?.name;
   return recipient.displayName||(profile&&profile!=='WhatsApp customer'?profile:'Approved tester');
+}
+
+const REPLY_IMAGE_TARGET_BYTES=3.5*1024*1024,REPLY_IMAGE_MAX_SIDE=2048;
+/**
+ * Prepare a staff photo for WhatsApp in the browser: small JPEG/PNG files are
+ * sent unchanged; anything larger, wider than 2048 px, or in another format
+ * (HEIC, WebP) is redrawn as a JPEG that fits the upload limit.
+ */
+export async function prepareReplyImage(file:File):Promise<Blob>{
+  if(!file.type.startsWith('image/'))throw new Error('Choose a photo (JPEG or PNG).');
+  const bitmap=await createImageBitmap(file).catch(()=>null);
+  if(!bitmap)throw new Error('This photo format is not supported. Choose a JPEG or PNG.');
+  const fits=['image/jpeg','image/png'].includes(file.type)&&file.size<=REPLY_IMAGE_TARGET_BYTES&&Math.max(bitmap.width,bitmap.height)<=REPLY_IMAGE_MAX_SIDE;
+  if(fits){bitmap.close();return file;}
+  const scale=Math.min(1,REPLY_IMAGE_MAX_SIDE/Math.max(bitmap.width,bitmap.height));
+  const canvas=document.createElement('canvas');canvas.width=Math.round(bitmap.width*scale);canvas.height=Math.round(bitmap.height*scale);
+  const context=canvas.getContext('2d');if(!context)throw new Error('Could not prepare this photo.');
+  context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+  for(const quality of [0.85,0.75,0.6]){
+    const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+    if(blob&&blob.size<=REPLY_IMAGE_TARGET_BYTES)return blob;
+  }
+  throw new Error('This photo is too large to send. Choose a smaller one.');
 }

@@ -129,3 +129,5 @@
 .onboarding-card h1{margin:10px 0 14px}.onboarding-card .primary{margin-top:22px}
 @media(max-width:600px){.onboarding-page{padding:16px}.onboarding-card{padding:24px}}
 .availability-options>label.locked{cursor:not-allowed;background:#f4f5f1;opacity:.78}.availability-options .lock-badge{margin-left:8px;padding:2px 7px;border-radius:20px;background:#efe9d8;color:#7a6a3c;font-size:9px;font-style:normal;font-weight:600;letter-spacing:.3px}.approved-recipient-list>div>span.recipient-actions{display:flex;gap:2px;align-items:center}
+
+.message-photo{display:block;margin:-4px -6px 8px}.message-photo img{display:block;max-width:min(320px,100%);max-height:360px;border-radius:9px;object-fit:cover}.photo-status{font-size:12px;color:var(--muted);font-style:italic}.photo-draft{display:flex;align-items:center;gap:14px;margin-bottom:12px}.photo-draft img{width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}.composer-buttons{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end}

@@ -51,6 +51,8 @@ export interface PreparedReply {
   recipient_aliases?: string[];
   authorization_scope?: 'approved_recipient';
   body: string;
+  /** Meta media id of an uploaded photo; the body becomes its optional caption. */
+  image_id?: string;
 }
 export interface MessageContext {
   mediaId?:string;

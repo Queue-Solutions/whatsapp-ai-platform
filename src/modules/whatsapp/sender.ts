@@ -22,7 +22,9 @@ export class MetaMessageSender implements MessageSender {
         method: "POST", headers: { Authorization: `Bearer ${connection.accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual",
           ...(bsuidPattern.test(reply.recipient)?{recipient:reply.recipient}:{to:reply.recipient}),
-          type: "text", text: { preview_url: false, body: reply.body } }),
+          ...(reply.image_id
+            ? { type: "image", image: { id: reply.image_id, ...(reply.body.trim() ? { caption: reply.body } : {}) } }
+            : { type: "text", text: { preview_url: false, body: reply.body } }) }),
         signal: AbortSignal.timeout(8000),
       });
     } catch { throw new SendError(true, "network_outcome_unknown"); }
@@ -44,6 +46,39 @@ export class MetaMessageSender implements MessageSender {
   }
 }
 
+export const MAX_REPLY_IMAGE_BYTES=4*1024*1024;
+/** JPEG or PNG by file signature, never by the browser-declared type. */
+export function replyImageType(bytes:Uint8Array):'image/jpeg'|'image/png'|null {
+  if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return 'image/jpeg';
+  if(bytes.length>=8&&[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a].every((value,index)=>bytes[index]===value))return 'image/png';
+  return null;
+}
+/**
+ * Upload a photo to Meta for one prepared reply. Uploading sends nothing to
+ * the customer; the same channel guard as sending still applies. Any failure
+ * is a definite non-send.
+ */
+export async function uploadReplyImage(connection:WhatsAppConnection,reply:PreparedReply,bytes:Uint8Array,request:typeof fetch=fetch):Promise<string>{
+  const validMode=connection.mode==='test'||(connection.mode==='pilot'&&!!connection.tenantId&&reply.tenant_id===connection.tenantId);
+  const type=replyImageType(bytes);
+  if(!validMode||!connection.sendEnabled||reply.phone_number_id!==connection.phoneNumberId)throw new SendError(false,'upload_guard_rejected');
+  if(!type||bytes.length>MAX_REPLY_IMAGE_BYTES)throw new SendError(false,'invalid_image');
+  const form=new FormData();
+  form.append('messaging_product','whatsapp');form.append('type',type);
+  form.append('file',new Blob([new Uint8Array(bytes)],{type}),type==='image/png'?'reply.png':'reply.jpg');
+  let response:Response;
+  try{
+    response=await request(`https://graph.facebook.com/${connection.graphVersion}/${connection.phoneNumberId}/media`,{
+      method:'POST',headers:{Authorization:`Bearer ${connection.accessToken}`},body:form,signal:AbortSignal.timeout(20000),redirect:'error'});
+  }catch{throw new SendError(false,'media_upload_failed');}
+  if(!response.ok)throw new SendError(false,`media_upload_http_${response.status}`);
+  try{
+    const data=await response.json();
+    if(typeof data.id!=='string'||!/^\d{1,100}$/.test(data.id))throw new Error();
+    return data.id;
+  }catch{throw new SendError(false,'media_upload_response_invalid');}
+}
+
 /** Manual replies select credentials only after the database has prepared a guarded send. */
 export class ConfiguredMetaMessageSender implements MessageSender {
   constructor(private connections: WhatsAppConnection[], private request: typeof fetch = fetch,
@@ -53,5 +88,11 @@ export class ConfiguredMetaMessageSender implements MessageSender {
       && c.tenantId === reply.tenant_id);
     if (!connection) throw new SendError(false, 'channel_guard_rejected');
     return new MetaMessageSender(connection,this.request,this.authorize?candidate=>this.authorize!(connection,candidate):undefined).send(reply);
+  }
+  async upload(reply: PreparedReply, bytes: Uint8Array): Promise<string> {
+    const connection = this.connections.find(c => c.phoneNumberId === reply.phone_number_id
+      && c.tenantId === reply.tenant_id);
+    if (!connection) throw new SendError(false, 'channel_guard_rejected');
+    return uploadReplyImage(connection, reply, bytes, this.request);
   }
 }
