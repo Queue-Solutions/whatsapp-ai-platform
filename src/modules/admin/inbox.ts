@@ -36,6 +36,7 @@ export function waitingLabel(since:string|null,now=Date.now()) {
   return minutes<1?'Waiting just now':minutes<60?`Waiting ${minutes} min`:minutes<1440?`Waiting ${Math.floor(minutes/60)}h ${minutes%60}m`:`Waiting ${Math.floor(minutes/1440)}d ${Math.floor(minutes%1440/60)}h`;
 }
 
+export type MediaResult={state:'ready';url:string}|{state:'unavailable'|'too_large'};
 export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;media_id?:string|null;delivery_status:string;occurred_at:string;created_at:string};
 export type InboxEvent = {id:string;event_type:string;created_at:string};
 export type AssistantScope = 'all'|'off'|'selected';
@@ -121,13 +122,17 @@ export class InboxRepository {
     const {error}=await this.db.rpc('remove_assistant_recipient',{p_channel:channelId,p_phone:canonical});
     if(error)throw new Error('Could not remove this number. Check your admin access and try again.');
   }
-  /** A private object URL for a message photo, or null when WhatsApp no longer has it. */
-  async image(messageId:string):Promise<string|null>{
+  /**
+   * A private object URL for a message photo or voice note. 'unavailable' means
+   * WhatsApp no longer has it; 'too_large' means it exists but is too large to serve.
+   */
+  async media(messageId:string):Promise<MediaResult>{
     const {data,error}=await this.db.auth.getSession();if(error||!data.session)throw new Error('Please sign in again.');
-    const response=await fetch(`/api/dashboard/message-image?message=${encodeURIComponent(messageId)}`,{headers:{Authorization:`Bearer ${data.session.access_token}`},cache:'no-store'});
-    if(!response.ok)return null;
-    return URL.createObjectURL(await response.blob());
+    const response=await fetch(`/api/dashboard/message-media?message=${encodeURIComponent(messageId)}`,{headers:{Authorization:`Bearer ${data.session.access_token}`},cache:'no-store'});
+    if(!response.ok)return {state:response.status===413?'too_large':'unavailable'};
+    return {state:'ready',url:URL.createObjectURL(await response.blob())};
   }
+  async image(messageId:string):Promise<string|null>{const result=await this.media(messageId);return result.state==='ready'?result.url:null;}
   async sendImage(conversationId:string,requestId:string,image:Blob,caption:string){
     const {data,error}=await this.db.auth.getSession();if(error||!data.session)throw new Error('Please sign in again.');
     const form=new FormData();

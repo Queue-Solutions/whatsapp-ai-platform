@@ -2,7 +2,7 @@ import {describe,expect,it,vi} from 'vitest';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {handleManualImageReply,type ManualImageReplyRepository,type ImageReplySender} from '../src/modules/admin/manual-image-reply';
 import {MetaMessageSender,SendError,uploadReplyImage,replyImageType,MAX_REPLY_IMAGE_BYTES} from '../src/modules/whatsapp/sender';
-import {loadMessageImage,handleDashboardImage} from '../src/modules/admin/blacklist-image';
+import {loadMessageMedia,handleDashboardMedia} from '../src/modules/admin/blacklist-image';
 import type {WhatsAppConnection} from '../src/config/whatsapp-connections';
 import type {PreparedReply} from '../src/modules/messaging/types';
 
@@ -127,17 +127,17 @@ describe('inbox photo viewing',()=>{
   }
   it('returns nothing for a message the member cannot read, a non-photo, or a photo without media',async()=>{
     for(const message of [null,{tenant_id:tenant,media_id:'1',channel_id:'ch',message_type:'text'},{tenant_id:tenant,media_id:null,channel_id:'ch',message_type:'image'}]){
-      expect(await loadMessageImage(userClient(message).db,'id',pilot)).toBeNull();
+      expect(await loadMessageMedia(userClient(message).db,'id',pilot)).toBeNull();
     }
-    expect(await loadMessageImage(userClient({tenant_id:'22222222-2222-4222-8222-222222222222',media_id:'1',channel_id:'ch',message_type:'image'}).db,'id',pilot)).toBeNull();
+    expect(await loadMessageMedia(userClient({tenant_id:'22222222-2222-4222-8222-222222222222',media_id:'1',channel_id:'ch',message_type:'image'}).db,'id',pilot)).toBeNull();
   });
   it('serves images only to a verified session, privately and uncached',async()=>{
     const id='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',load=vi.fn(async()=>({bytes:new Uint8Array(jpeg),mime:'image/jpeg'}));
-    const request=(auth=true)=>new Request(`https://test/api/dashboard/message-image?message=${id}`,{headers:auth?{Authorization:'Bearer fake-test-session'}:{}});
-    expect((await handleDashboardImage(request(false),{authenticate:async()=>true,load})).status).toBe(401);
-    expect((await handleDashboardImage(request(),{authenticate:async()=>false,load})).status).toBe(401);expect(load).not.toHaveBeenCalled();
-    const response=await handleDashboardImage(request(),{authenticate:async()=>true,load});
+    const request=(auth=true)=>new Request(`https://test/api/dashboard/message-media?message=${id}`,{headers:auth?{Authorization:'Bearer fake-test-session'}:{}});
+    expect((await handleDashboardMedia(request(false),{authenticate:async()=>true,load})).status).toBe(401);
+    expect((await handleDashboardMedia(request(),{authenticate:async()=>false,load})).status).toBe(401);expect(load).not.toHaveBeenCalled();
+    const response=await handleDashboardMedia(request(),{authenticate:async()=>true,load});
     expect(response.status).toBe(200);expect(response.headers.get('content-type')).toBe('image/jpeg');expect(response.headers.get('cache-control')).toBe('private, no-store');
-    expect((await handleDashboardImage(request(),{authenticate:async()=>true,load:async()=>null})).status).toBe(404);
+    expect((await handleDashboardMedia(request(),{authenticate:async()=>true,load:async()=>null})).status).toBe(404);
   });
 });

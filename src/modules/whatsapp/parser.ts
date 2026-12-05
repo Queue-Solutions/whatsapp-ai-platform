@@ -14,6 +14,8 @@ const message=z.object({
   id:z.string().min(1),from:phone.optional(),from_user_id:bsuid.optional(),timestamp,
   type:z.string().min(1),text:z.object({body:z.string().max(16384)}).optional(),
   image:z.object({id:z.string().regex(/^\d{1,100}$/),caption:z.string().max(16384).optional()}).optional(),
+  // A malformed audio object only loses playback; the message itself is still recorded.
+  audio:z.object({id:z.string().regex(/^\d{1,100}$/)}).optional().catch(undefined),
   location:z.object({latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180)}).optional(),
   system:z.object({type:z.string(),wa_id:phone.optional(),user_id:bsuid.optional(),previous_user_id:bsuid.optional()}).optional(),
 }).refine(v=>(v.type!=='text'||v.text!==undefined)&&(v.type!=='location'||v.location!==undefined));
@@ -27,6 +29,8 @@ const echo=z.object({
   id:z.string().min(1),to:phone.optional(),to_user_id:bsuid.optional(),timestamp,
   type:z.string().min(1),text:z.object({body:z.string().max(16384)}).optional(),
   image:z.object({id:z.string().regex(/^\d{1,100}$/),caption:z.string().max(16384).optional()}).optional(),
+  // A malformed audio object only loses playback; the message itself is still recorded.
+  audio:z.object({id:z.string().regex(/^\d{1,100}$/)}).optional().catch(undefined),
 }).refine(v=>(v.to!==undefined||v.to_user_id!==undefined)&&(v.type!=='text'||v.text!==undefined));
 const echoValue=z.object({
   metadata:z.object({phone_number_id:z.string()}),
@@ -35,6 +39,8 @@ const echoValue=z.object({
 const payload=z.object({object:z.literal('whatsapp_business_account'),entry:z.array(z.object({changes:z.array(z.object({
   field:z.string(),value:z.unknown(),
 }))}))});
+/** Photos and voice notes keep Meta's media id so staff can view or play them in the inbox. */
+function mediaIdOf(m:{type:string;image?:{id:string};audio?:{id:string}}){return m.type==='image'?m.image?.id:m.type==='audio'?m.audio?.id:undefined;}
 type WebhookEvent={kind:'message';value:IncomingMessage}|{kind:'identity';value:IdentityChange}|{kind:'echo';value:OutboundEcho};
 // Only Meta's fixed event name is kept (e.g. ACCOUNT_OFFBOARDED). Account payloads are never logged.
 const accountEventName=/^[A-Z][A-Z0-9_]{0,63}$/;
@@ -51,7 +57,7 @@ export function parseWebhook(input:unknown):{messages:IncomingMessage[];statuses
       for(const m of value.message_echoes){
         const outbound:OutboundEcho={phoneNumberId,providerMessageId:m.id,to:m.to??m.to_user_id!,userId:m.to_user_id,
           occurredAt:new Date(Number(m.timestamp)*1000).toISOString(),type:m.type,
-          mediaId:m.type==='image'?m.image?.id:undefined,text:m.type==='text'?m.text!.body:m.type==='image'?m.image?.caption??null:null};
+          mediaId:mediaIdOf(m),text:m.type==='text'?m.text!.body:m.type==='image'?m.image?.caption??null:null};
         echoes.push(outbound);events.push({kind:'echo',value:outbound});
       }
       continue;
@@ -82,7 +88,7 @@ export function parseWebhook(input:unknown):{messages:IncomingMessage[];statuses
       if(contact&&((m.from&&contact.wa_id&&m.from!==contact.wa_id)||(m.from_user_id&&contact.user_id&&m.from_user_id!==contact.user_id)))throw new Error('Conflicting sender identity');
       const userId=m.from_user_id??contact?.user_id;
       const incoming={phoneNumberId,providerMessageId:m.id,from:m.from??contact?.wa_id??userId!,userId,
-        username:contact?.profile?.username,displayName:contact?.profile?.name,occurredAt,type:m.type,mediaId:m.type==='image'?m.image?.id:undefined,text:m.type==='location'?`geo:${m.location!.latitude},${m.location!.longitude}`:m.type==='text'?m.text!.body:m.type==='image'?m.image?.caption??null:null};
+        username:contact?.profile?.username,displayName:contact?.profile?.name,occurredAt,type:m.type,mediaId:mediaIdOf(m),text:m.type==='location'?`geo:${m.location!.latitude},${m.location!.longitude}`:m.type==='text'?m.text!.body:m.type==='image'?m.image?.caption??null:null};
       messages.push(incoming);events.push({kind:'message',value:incoming});
     }
     for(const s of value.statuses??[]){

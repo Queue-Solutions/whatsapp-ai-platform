@@ -4,7 +4,7 @@ import {useSearchParams} from 'next/navigation';
 import {GapFaqEditor} from './gap-faq-editor';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {KnowledgeEditor,type Membership} from '@/modules/admin/knowledge-editor';
-import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent} from '@/modules/admin/inbox';
+import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent,type MediaResult} from '@/modules/admin/inbox';
 
 const filters: {id:InboxFilter;label:string;empty:string}[] = [
   {id:'all',label:'All',empty:'No conversations yet. New WhatsApp messages will appear here.'},
@@ -203,7 +203,7 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
       {c.followup_purpose!=='career'&&c.followup_state==='ready'&&c.attention_state!=='resolved'&&<p>Contact the customer personally, then mark the conversation resolved.</p>}
     </section>}
     {faqTarget&&<GapFaqEditor key={faqTarget.id} editor={knowledgeEditor} tenant={tenant} messageId={faqTarget.id} question={faqTarget.question} onClose={closeFaq} onPrepare={prepareFaqReply} onDirty={setFaqDirty} onWorking={value=>{setBusy(value);onWorking(value);}}/>}
-    <div ref={messageList} className="message-list" aria-label="Messages">{messages.length>=limit&&limit<500&&<button className="text-button" onClick={()=>setLimit(n=>n+100)}>Load older messages</button>}{!messages.length&&<p className="empty-inbox">No messages to show.</p>}{messages.map(m=><article key={m.id} className={`message-bubble ${m.direction}`}>{m.message_type==='image'?<><MessageImage repository={repository} message={m}/>{m.body&&<p dir="auto">{m.body}</p>}</>:<p dir="auto">{m.body||`[${m.message_type} message]`}</p>}<div className="message-meta"><time>{formatTime(m.occurred_at)}</time>{m.direction==='outbound'&&<span>{deliveryLabel(m.delivery_status)}</span>}</div></article>)}</div>
+    <div ref={messageList} className="message-list" aria-label="Messages">{messages.length>=limit&&limit<500&&<button className="text-button" onClick={()=>setLimit(n=>n+100)}>Load older messages</button>}{!messages.length&&<p className="empty-inbox">No messages to show.</p>}{messages.map(m=><article key={m.id} className={`message-bubble ${m.direction}`}>{m.message_type==='image'?<><MessageImage repository={repository} message={m}/>{m.body&&<p dir="auto">{m.body}</p>}</>:m.message_type==='audio'?<MessageAudio repository={repository} message={m}/>:<p dir="auto">{m.body||`[${m.message_type} message]`}</p>}<div className="message-meta"><time>{formatTime(m.occurred_at)}</time>{m.direction==='outbound'&&<span>{deliveryLabel(m.delivery_status)}</span>}</div></article>)}</div>
     <div className="reply-area">{!canEdit?<p className="notice">This account has read-only access.</p>:<form onSubmit={send}>{photo&&<div className="photo-draft">
         {/* eslint-disable-next-line @next/next/no-img-element -- private blob URL */}
         <img src={photo.url} alt="Photo to send"/>
@@ -230,6 +230,27 @@ function MessageImage({repository,message}:{repository:InboxRepository;message:I
     {/* eslint-disable-next-line @next/next/no-img-element -- private blob URL */}
     <img src={url} alt={message.body?`Photo: ${message.body}`:'Photo'}/>
   </a>;
+}
+const audioCache=new Map<string,MediaResult>();
+/** A voice note loads only when staff press Play, then stays cached for this session. */
+function MessageAudio({repository,message}:{repository:InboxRepository;message:InboxMessage}){
+  const [state,setState]=useState<MediaResult|'idle'|'loading'>(()=>audioCache.get(message.id)??'idle');
+  // Play straight away only after a press, never when a cached note re-renders.
+  const [pressed,setPressed]=useState(false);
+  if(!message.media_id)return <p className="voice-status">Voice note · open WhatsApp to listen (received before dashboard playback was available)</p>;
+  const load=()=>{setPressed(true);setState('loading');
+    void repository.media(message.id).catch(():MediaResult=>({state:'unavailable'})).then(result=>{
+      if(audioCache.size>=50){const [oldest,old]=audioCache.entries().next().value!;if(old.state==='ready')URL.revokeObjectURL(old.url);audioCache.delete(oldest);}
+      if(result.state==='ready')audioCache.set(message.id,result);
+      setState(result);});};
+  if(state==='idle')return <button type="button" className="voice-play" onClick={load}>▶ Play voice note</button>;
+  if(state==='loading')return <p className="voice-status">Loading voice note…</p>;
+  if(state.state==='too_large')return <p className="voice-status">This voice note is too long to play here. Listen to it in WhatsApp.</p>;
+  if(state.state!=='ready')return <p className="voice-status">Voice note no longer available on WhatsApp. <button type="button" className="text-button" onClick={load}>Try again</button></p>;
+  return <div className="voice-note">
+    <audio controls autoPlay={pressed} preload="auto" src={state.url} aria-label="Voice note"/>
+    <a href={state.url} download="voice-note">Download</a>
+  </div>;
 }
 function formatTime(value:string){return new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 function deliveryLabel(status:string){return ({sending:'Sending',sent:'Sent',delivered:'Delivered',read:'Read',failed:'Failed',needs_review:'Delivery uncertain · check WhatsApp',queued:'Queued'} as Record<string,string>)[status]??status;}

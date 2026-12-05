@@ -77,7 +77,7 @@ Automated coverage includes tenant isolation, restricted RPC execution, stale wo
 
 **Viewing customer photos.**
 - Photos customers send (and photos sent from the WhatsApp Business app) now appear in the conversation, with their caption.
-- The browser loads each photo through `/api/dashboard/message-image`. The route verifies the signed-in session and reads the message with the member's own Supabase client, so row-level security limits it to the member's tenant.
+- The browser loads each photo through `/api/dashboard/message-media`. The route verifies the signed-in session and reads the message with the member's own Supabase client, so row-level security limits it to the member's tenant.
 - The photo is then downloaded from Meta with the channel credential: only Meta media hosts, at most 5 MB, JPEG/PNG/WebP. It is served with `private, no-store`.
 - The platform never stores or logs the photo. Meta keeps media only for a limited time, so an old photo shows "Photo no longer available on WhatsApp".
 
@@ -109,3 +109,14 @@ The yellow bar with **Mark as complaint** and **Needs human** is gone. The conve
 - Complaints detected by the assistant still get the Complaint label automatically.
 
 Migration: `20261205140000_flag_toggle.sql`. It adds the `unflag` action and the `unflagged` event. Apply it before deploying the dashboard change.
+
+## Voice notes (2026-12-05)
+
+Staff can listen to voice notes and audio files in the inbox. Sending voice notes is not supported.
+- The webhook parser now keeps Meta's media id for `audio` messages, inbound and from the WhatsApp Business app, exactly as it does for photos. A malformed audio object only loses playback; the message is still recorded.
+- A voice note shows **▶ Play voice note**. Nothing is downloaded until staff press it, then it plays in the browser with a **Download** link. It stays cached for the browser session.
+- Playback uses the same guarded route as photos, `/api/dashboard/message-media`: session check, the member's own Supabase client (RLS), the channel credential, Meta media hosts only, `private, no-store`, and nothing stored or logged.
+- Supported formats are WhatsApp's audio types (OGG/Opus voice notes, MP3, AAC, M4A, AMR). The bytes must match the declared format's file signature. AMR may not play in every browser; use Download.
+- Vercel cannot return more than 4.5 MB, so notes over 4 MB (roughly 25+ minutes of voice) show "too long to play here" instead.
+- Voice notes received before this change have no stored media id, so they show "open WhatsApp to listen". Meta keeps media for a limited time, so very old notes show "no longer available on WhatsApp".
+- No database migration is needed: `messages.media_id` already exists.
