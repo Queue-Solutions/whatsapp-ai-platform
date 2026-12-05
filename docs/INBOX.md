@@ -96,3 +96,16 @@ Automated coverage includes tenant isolation, restricted RPC execution, stale wo
 - An upload failure is a definite non-send (`failed`). An uncertain send outcome is `needs_review` and is never retried automatically.
 
 Migration: `20261205120000_manual_image_replies.sql`. It must be applied before photo sending works. Text replies keep working either way.
+
+## Flag toggle (2026-12-05)
+
+The yellow bar with **Mark as complaint** and **Needs human** is gone. The conversation header now shows **Flag**, or **Remove flag** when the chat is flagged, next to Reply personally and Reset.
+- **Flag** moves the chat to Needs attention and pauses the assistant. If you are already replying personally, the reply stays open.
+- **Remove flag** clears the flag and any complaint label. It does not switch the assistant on or off; use Resume assistant for that.
+  - If you are replying personally, you can keep replying.
+  - The transcript and audit history stay. A pending callback request from that ticket ends with it, as it does on pause/resume.
+- **Reply personally** on its own no longer marks the chat as "Flagged by you". The details panel then shows "Replying personally".
+- The ticket details panel appears only while a chat has an open ticket.
+- Complaints detected by the assistant still get the Complaint label automatically.
+
+Migration: `20261205140000_flag_toggle.sql`. It adds the `unflag` action and the `unflagged` event. Apply it before deploying the dashboard change.

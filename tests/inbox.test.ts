@@ -18,7 +18,7 @@ describe('inbox PostgreSQL boundaries',()=>{
   async function claim(){return(await rows<{id:string;lease_token:string;automation_epoch:number}>("select * from public.claim_message_job('9001')"))[0];}
   async function availability(scope:string,selected:string[]=[]){return db.query('select public.set_assistant_availability($1,$2,$3::uuid[])',[channel,scope,selected]);}
   beforeAll(async()=>{db=new PGlite();await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;grant usage on schema auth to authenticated;grant execute on function auth.uid() to authenticated;`);
-    for(const file of ['202609120001_foundation.sql','202609120002_bounded_ai.sql','202609130001_inbox.sql','202609150001_faq_deletion.sql','202609160001_inbox_attention.sql','202609170001_knowledge_gap_attention.sql','202609170002_contact_followup.sql','202609170003_bsuid.sql','202609170004_careers_blacklist.sql','202609220001_assistant_availability.sql','202609230001_conversation_controls.sql','202609240001_customer_resume.sql','202609240002_cancel_command.sql','202609280002_agent_context_reset.sql','202609300002_cancel_clears_attention.sql','202610040001_localized_cancel_command.sql','202610110001_skip_superseded_replies.sql','202610110002_continuous_ticket_assistant.sql'])await db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
+    for(const file of ['202609120001_foundation.sql','202609120002_bounded_ai.sql','202609130001_inbox.sql','202609150001_faq_deletion.sql','202609160001_inbox_attention.sql','202609170001_knowledge_gap_attention.sql','202609170002_contact_followup.sql','202609170003_bsuid.sql','202609170004_careers_blacklist.sql','202609220001_assistant_availability.sql','202609230001_conversation_controls.sql','202609240001_customer_resume.sql','202609240002_cancel_command.sql','202609280002_agent_context_reset.sql','202609300002_cancel_clears_attention.sql','202610040001_localized_cancel_command.sql','202610110001_skip_superseded_replies.sql','202610110002_continuous_ticket_assistant.sql','20261205140000_flag_toggle.sql'])await db.exec(await readFile(new URL('../supabase/migrations/'+file,import.meta.url),'utf8'));
   });
   afterAll(async()=>{await db?.close();});
   beforeEach(async()=>{await db.exec('reset role;truncate public.tenants,auth.users cascade;');
@@ -137,6 +137,46 @@ describe('inbox PostgreSQL boundaries',()=>{
     await asUser(owner);await attention('remove_complaint');
     expect((await rows('select is_complaint,attention_state,automation_mode from public.conversations'))[0]).toMatchObject({is_complaint:false,attention_state:'resolved',automation_mode:'auto'});
     expect(await rows('select id from public.conversation_events')).toHaveLength(4);
+  });
+  it('flags and unflags without touching the assistant switch or an in-progress personal reply',async()=>{
+    const state=async()=>(await rows<Record<string,unknown>>('select attention_state,attention_reason,attention_summary,is_complaint,automation_mode from public.conversations where id=$1',[conversation]))[0];
+    await asUser(owner);
+    // Replying personally alone is not a flag.
+    await attention('reply');expect(await state()).toMatchObject({attention_state:'in_progress',attention_reason:null,automation_mode:'human'});
+    await db.exec('reset role');expect((await manual()).state).toBe('new');await asUser(owner);
+    // Flagging while replying keeps the reply open; removing the flag keeps it open too.
+    await attention('flag');expect(await state()).toMatchObject({attention_state:'in_progress',attention_reason:'manual',automation_mode:'human'});
+    await attention('unflag');expect(await state()).toMatchObject({attention_state:'in_progress',attention_reason:null,attention_summary:'',is_complaint:false,automation_mode:'human'});
+    await attention('resume');expect(await state()).toMatchObject({attention_state:'none',automation_mode:'auto'});
+    // A flag pauses the assistant; removing it does not switch the assistant back on by itself.
+    await attention('flag');expect(await state()).toMatchObject({attention_state:'waiting',attention_reason:'manual',automation_mode:'human'});
+    await attention('unflag');expect(await state()).toMatchObject({attention_state:'none',attention_reason:null,automation_mode:'human'});
+    // Customer-raised tickets and complaints clear the same way. The ticket's pending callback ends with it
+    // (as on pause/resume), so the assistant never claims an open request; the transcript is kept.
+    await db.exec('reset role');
+    await db.query("update public.conversations set attention_state='waiting',attention_reason='complaint',attention_summary='Synthetic complaint',is_complaint=true,followup_state='ready',followup_name='Synthetic Name',followup_phone='201000000009' where id=$1",[conversation]);
+    const before=(await rows<{count:number}>('select count(*)::int as count from public.messages where conversation_id=$1',[conversation]))[0].count;
+    await asUser(owner);await attention('unflag');
+    expect(await state()).toMatchObject({attention_state:'none',attention_reason:null,is_complaint:false,automation_mode:'human'});
+    await db.exec('reset role');
+    expect((await rows('select followup_state,followup_name from public.conversations where id=$1',[conversation]))[0]).toEqual({followup_state:'none',followup_name:null});
+    expect((await rows<{count:number}>('select count(*)::int as count from public.messages where conversation_id=$1',[conversation]))[0].count).toBe(before);
+    // Removing a flag that is not there records nothing.
+    const events=(await rows('select id from public.conversation_events where conversation_id=$1',[conversation])).length;
+    await asUser(owner);await attention('unflag');await db.exec('reset role');
+    expect(await rows('select id from public.conversation_events where conversation_id=$1',[conversation])).toHaveLength(events);
+    expect(await rows("select id from public.conversation_events where event_type='unflagged'")).toHaveLength(3);
+    // Viewers, other tenants and anonymous callers cannot remove flags.
+    await asUser(viewer);await expect(attention('unflag')).rejects.toThrow('access denied');
+    await db.exec('reset role');const otherId=(await rows<{id:string}>('select id from public.conversations where tenant_id=$1',[other]))[0].id;
+    await asUser(owner);await expect(attention('unflag',otherId)).rejects.toThrow('access denied');
+    await db.exec('set role anon');await expect(db.query("select public.manage_conversation_attention($1,'unflag',now())",[conversation])).rejects.toThrow();
+    await db.exec('reset role');
+  });
+  it('does not resurrect a resolved reason when replying personally again',async()=>{
+    await asUser(owner);await attention('complaint');await attention('resolve');await attention('reply');
+    expect((await rows('select attention_state,attention_reason,attention_summary from public.conversations where id=$1',[conversation]))[0]).toEqual({attention_state:'in_progress',attention_reason:null,attention_summary:''});
+    await db.exec('reset role');
   });
   it('treats former cancellation words as ordinary messages and keeps the active ticket intact',async()=>{
     await db.query("update public.conversations set automation_mode='auto',attention_state='waiting',attention_reason='complaint',attention_summary='Active complaint',is_complaint=true,followup_state='ready',followup_name='Emad',followup_phone='201116657662' where id=$1",[conversation]);
@@ -313,9 +353,14 @@ describe('manual reply HTTP boundary',()=>{
   });
 });
 
-import {InboxRepository,waitingLabel,conversationAssistantEnabled,conversationHasActiveIssue,conversationStateLabel} from '../src/modules/admin/inbox';
+import {InboxRepository,waitingLabel,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel} from '../src/modules/admin/inbox';
 import type {SupabaseClient} from '@supabase/supabase-js';
 describe('inbox query scope',()=>{
+  it('treats only a ticket with a reason as flagged',()=>{
+    expect(conversationFlagged({attention_state:'in_progress',attention_reason:null})).toBe(false);
+    for(const reason of ['manual','complaint','human_requested','knowledge_gap'])for(const state of ['waiting','in_progress'] as const)expect(conversationFlagged({attention_state:state,attention_reason:reason})).toBe(true);
+    for(const state of ['none','resolved'] as const)expect(conversationFlagged({attention_state:state,attention_reason:'manual'})).toBe(false);
+  });
   it('labels review status independently of assistant mode',()=>{
     expect(conversationStateLabel({attention_state:'waiting',automation_mode:'auto'})).toBe('Needs review · Assistant on');
     expect(conversationStateLabel({attention_state:'resolved',automation_mode:'auto'})).toBe('Assistant on');

@@ -4,7 +4,7 @@ import {useSearchParams} from 'next/navigation';
 import {GapFaqEditor} from './gap-faq-editor';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {KnowledgeEditor,type Membership} from '@/modules/admin/knowledge-editor';
-import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent} from '@/modules/admin/inbox';
+import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent} from '@/modules/admin/inbox';
 
 const filters: {id:InboxFilter;label:string;empty:string}[] = [
   {id:'all',label:'All',empty:'No conversations yet. New WhatsApp messages will appear here.'},
@@ -62,7 +62,7 @@ export function Inbox({db}:{db:SupabaseClient}){
         {conversations.map(c=><button key={c.id} aria-current={c.id===selected?'true':undefined} disabled={working} onClick={()=>{if(c.id===selected)return;if(discard()){setDraftDirty(false);setSelected(c.id);}}}>
           <strong>{c.name}</strong><span className="customer-number" dir="ltr">{c.phone?`+${c.phone}`:c.username?`@${c.username} · Phone number not shared`:'Phone number not shared'}</span><span className={`mode-label ${conversationAssistantEnabled(c,assistantAvailability)?'':'human'}`}>{conversationStateLabel(c,assistantAvailability)}</span>
           {c.is_complaint&&<span className="complaint-chip">Complaint</span>}
-          {conversationHasActiveIssue(c)&&c.attention_reason!=='complaint'&&<span className="attention-reason">{attentionReason(c.attention_reason,c.attention_summary)}</span>}
+          {conversationFlagged(c)&&c.attention_reason!=='complaint'&&<span className="attention-reason">{attentionReason(c.attention_reason,c.attention_summary)}</span>}
           {conversationHasActiveIssue(c)&&c.attention_summary&&<span className="conversation-summary">{c.attention_summary}</span>}
           {filter==='resolved'&&c.attention_state==='resolved'&&c.resolved_at&&<span className="attention-reason">Ticket resolved {formatTime(c.resolved_at)}</span>}
           {c.attention_state==='waiting'?<span className="waiting-time">{waitingLabel(c.attention_since,now)}</span>:<time>{formatTime(c.last_inbound_at)}</time>}
@@ -149,7 +149,7 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
     try{
       await repository.attention(c,value);
       if(clearsDraft){setText('');setPhoto(null);setAttempt(null);setFaqTarget(null);setFaqDirty(false);}
-      setNotice(({reply:'You’re replying personally. The assistant stays paused. A reply already being sent may still arrive.',pause:'Assistant paused for this chat. No issue was created.',resolve:'Assistant resumed for this chat. The ticket is closed and you can still find it under Resolved.',resume:'Assistant resumed for new messages. Earlier messages will not be replayed.',flag:'Added to Needs attention. The assistant is paused.',complaint:'Marked as a complaint. The assistant is paused.',remove_complaint:'Complaint label removed. The assistant mode has not changed.'})[value]);
+      setNotice(({reply:'You’re replying personally. The assistant stays paused. A reply already being sent may still arrive.',pause:'Assistant paused for this chat. No issue was created.',resolve:'Assistant resumed for this chat. The ticket is closed and you can still find it under Resolved.',resume:'Assistant resumed for new messages. Earlier messages will not be replayed.',flag:'Flagged. This chat is now in Needs attention and the assistant is paused.',unflag:'Flag removed. The assistant was not switched on or off.',complaint:'Marked as a complaint. The assistant is paused.',remove_complaint:'Complaint label removed. The assistant mode has not changed.'})[value]);
       onRefresh();setReload(n=>n+1);return true;
     }catch(e){setError((e as Error).message);onRefresh();return false;}finally{setBusy(false);onWorking(false);}
   }
@@ -177,13 +177,15 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
     if(await action('reply')){setText(answer.slice(0,4096));setAttempt(null);setFaqTarget(null);setFaqDirty(false);setNotice(answer.length>4096?'FAQ saved. The answer was shortened to fit a WhatsApp reply; review it before sending.':'FAQ saved. Review your personal reply below and choose Send reply when ready.');}
   }
   function closeFaq(){if(!faqDirty||window.confirm('Discard the unsaved FAQ changes?')){setFaqTarget(null);setFaqDirty(false);}}
-  const hasActiveIssue=conversationHasActiveIssue(c);
+  const hasActiveIssue=conversationHasActiveIssue(c);const flagged=conversationFlagged(c);
 
   return <section className="conversation-panel" aria-label={`Conversation with ${c.name}`}>
     <div className="conversation-header"><div><h2>{c.name}</h2><span className="customer-number" dir="ltr">{c.phone?<a href={`tel:+${c.phone}`}>+{c.phone}</a>:c.username?`@${c.username} · Phone number not shared`:'Phone number not shared'}</span><span className={`mode-label ${conversationAssistantEnabled(c,assistantAvailability)?'':'human'}`}>{conversationStateLabel(c,assistantAvailability)}</span>{c.is_complaint&&<span className="complaint-chip">Complaint</span>}</div>
       <div className="conversation-controls">
         <button className="primary" disabled={disabled||c.attention_state==='in_progress'} onClick={()=>void action('reply')}>Reply personally</button>
         <button className="secondary" title="Keep the transcript but make the agent forget earlier messages" disabled={disabled} onClick={()=>void resetContext()}>Reset</button>
+        {flagged?<button className="secondary flagged" title="Remove the flag and complaint label. The assistant is not switched on or off." disabled={disabled} onClick={()=>void action('unflag')}>Remove flag</button>
+          :<button className="secondary" title="Move this chat to Needs attention and pause the assistant" disabled={disabled} onClick={()=>void action('flag')}>Flag</button>}
         {/* An open ticket is closed into Resolved when the assistant takes over again, so its history is kept. */}
         {hasActiveIssue?<button className="secondary" title="Hand the chat back to the assistant and move this ticket to Resolved" disabled={disabled} onClick={()=>void action('resolve')}>Resume assistant</button>
           :c.automation_mode==='human'?<button className="secondary" disabled={disabled} onClick={()=>void action('resume')}>Resume assistant</button>
@@ -191,10 +193,9 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
       </div>
     </div>
     {c.blocked&&<p className="notice">This customer is blacklisted. <a href="/dashboard/blacklist">Review the block</a> before replying or resuming the assistant.</p>}
-    <div className="attention-detail">
-      {conversationHasActiveIssue(c)&&<div><strong>{attentionReason(c.attention_reason,c.attention_summary)}</strong><p dir="auto">{c.attention_summary||'You’re handling this conversation personally.'}</p>{c.attention_reason==='knowledge_gap'&&<div className="knowledge-gap-details">{gapMessage?.body&&<><span className="gap-detail-label">Latest unanswered question</span><blockquote dir="auto">{gapMessage.body}</blockquote></>}<p><b>Suggested next step:</b> Check the saved information, confirm the answer, then reply or add it to FAQs.</p><p>{c.automation_mode==='auto'?c.attention_state==='resolved'?'This review is resolved. The assistant can answer new questions.':'The assistant can still answer other questions. This flag stays until you resolve it.':'The assistant is paused while you handle this conversation.'}</p>{canEditFaq&&gapMessage?.body&&<button className="secondary" disabled={disabled||!!faqTarget} onClick={()=>setFaqTarget({id:gapMessage.id,question:gapMessage.body!})}>Add to FAQs</button>}</div>}<span>{c.attention_state==='waiting'?waitingLabel(c.attention_since,now):'In progress · You’re replying personally'}</span></div>}
-      <div className="flag-actions"><button className="text-button" disabled={disabled} onClick={()=>void action(c.is_complaint?'remove_complaint':'complaint')}>{c.is_complaint?'Remove complaint label':'Mark as complaint'}</button>{c.attention_state!=='waiting'&&<button className="text-button" disabled={disabled} onClick={()=>void action('flag')}>Needs human</button>}</div>
-    </div>
+    {hasActiveIssue&&<div className="attention-detail">
+      <div><strong>{c.attention_reason?attentionReason(c.attention_reason,c.attention_summary):'Replying personally'}</strong><p dir="auto">{c.attention_summary||'You’re handling this conversation personally.'}</p>{c.attention_reason==='knowledge_gap'&&<div className="knowledge-gap-details">{gapMessage?.body&&<><span className="gap-detail-label">Latest unanswered question</span><blockquote dir="auto">{gapMessage.body}</blockquote></>}<p><b>Suggested next step:</b> Check the saved information, confirm the answer, then reply or add it to FAQs.</p><p>{c.automation_mode==='auto'?c.attention_state==='resolved'?'This review is resolved. The assistant can answer new questions.':'The assistant can still answer other questions. This flag stays until you resolve it.':'The assistant is paused while you handle this conversation.'}</p>{canEditFaq&&gapMessage?.body&&<button className="secondary" disabled={disabled||!!faqTarget} onClick={()=>setFaqTarget({id:gapMessage.id,question:gapMessage.body!})}>Add to FAQs</button>}</div>}<span>{c.attention_state==='waiting'?waitingLabel(c.attention_since,now):'In progress · You’re replying personally'}</span></div>
+    </div>}
     {c.followup_state!=='none'&&conversationHasActiveIssue(c)&&<section className="followup-card" aria-label="Personal follow-up">
       <strong>{c.followup_purpose==='career'?'Job application':'Personal follow-up'}</strong>
       <p>{c.attention_state==='resolved'?'This follow-up is marked resolved.':c.followup_state==='ready'?(c.followup_purpose==='career'?'Application details are ready. Contact this applicant only if the desired role is needed.':'Ready for personal contact. Please contact this customer shortly.'):c.followup_state==='declined'?'The customer chose not to share contact details. You can reply in this conversation.':c.automation_mode==='human'?'Contact details are incomplete. The assistant is paused, so you can collect them personally.':c.followup_purpose==='career'&&!c.followup_role?'Waiting for the applicant’s desired job role.':'Waiting for the customer’s name and contact number. The assistant is collecting these details.'}</p>
@@ -232,5 +233,5 @@ function MessageImage({repository,message}:{repository:InboxRepository;message:I
 }
 function formatTime(value:string){return new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 function deliveryLabel(status:string){return ({sending:'Sending',sent:'Sent',delivered:'Delivered',read:'Read',failed:'Failed',needs_review:'Delivery uncertain · check WhatsApp',queued:'Queued'} as Record<string,string>)[status]??status;}
-function eventLabel(type:string){return ({knowledge_gap:'Missing business information flagged',paused:'Assistant paused',resumed:'Returned to assistant',agent_context_reset:'Agent context reset',manual_reply:'Personal reply prepared',human_requested:'Customer requested a person',complaint:'Flagged as a complaint',flagged:'Marked for your attention',reply_personally:'Replying personally',resolved:'Marked resolved',complaint_removed:'Complaint label removed',customer_follow_up:'Reopened after a customer message'} as Record<string,string>)[type]??'Conversation updated';}
+function eventLabel(type:string){return ({knowledge_gap:'Missing business information flagged',paused:'Assistant paused',resumed:'Returned to assistant',agent_context_reset:'Agent context reset',manual_reply:'Personal reply prepared',human_requested:'Customer requested a person',complaint:'Flagged as a complaint',flagged:'Marked for your attention',reply_personally:'Replying personally',resolved:'Marked resolved',complaint_removed:'Complaint label removed',unflagged:'Flag removed',customer_follow_up:'Reopened after a customer message'} as Record<string,string>)[type]??'Conversation updated';}
 
