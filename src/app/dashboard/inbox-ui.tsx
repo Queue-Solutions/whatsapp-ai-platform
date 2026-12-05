@@ -149,7 +149,7 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
     try{
       await repository.attention(c,value);
       if(clearsDraft){setText('');setPhoto(null);setAttempt(null);setFaqTarget(null);setFaqDirty(false);}
-      setNotice(({reply:'You’re replying personally. The assistant stays paused. A reply already being sent may still arrive.',pause:'Assistant paused for this chat. No issue was created.',resolve:'Ticket closed. The assistant is back on for this chat. You can still find it under Resolved.',resume:'Assistant resumed for new messages. Earlier messages will not be replayed.',flag:'Added to Needs attention. The assistant is paused.',complaint:'Marked as a complaint. The assistant is paused.',remove_complaint:'Complaint label removed. The assistant mode has not changed.'})[value]);
+      setNotice(({reply:'You’re replying personally. The assistant stays paused. A reply already being sent may still arrive.',pause:'Assistant paused for this chat. No issue was created.',resolve:'Assistant resumed for this chat. The ticket is closed and you can still find it under Resolved.',resume:'Assistant resumed for new messages. Earlier messages will not be replayed.',flag:'Added to Needs attention. The assistant is paused.',complaint:'Marked as a complaint. The assistant is paused.',remove_complaint:'Complaint label removed. The assistant mode has not changed.'})[value]);
       onRefresh();setReload(n=>n+1);return true;
     }catch(e){setError((e as Error).message);onRefresh();return false;}finally{setBusy(false);onWorking(false);}
   }
@@ -184,7 +184,8 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
       <div className="conversation-controls">
         <button className="primary" disabled={disabled||c.attention_state==='in_progress'} onClick={()=>void action('reply')}>Reply personally</button>
         <button className="secondary" title="Keep the transcript but make the agent forget earlier messages" disabled={disabled} onClick={()=>void resetContext()}>Reset</button>
-        {hasActiveIssue?<button className="secondary" disabled={disabled} onClick={()=>void action('resolve')}>Resolve</button>
+        {/* An open ticket is closed into Resolved when the assistant takes over again, so its history is kept. */}
+        {hasActiveIssue?<button className="secondary" title="Hand the chat back to the assistant and move this ticket to Resolved" disabled={disabled} onClick={()=>void action('resolve')}>Resume assistant</button>
           :c.automation_mode==='human'?<button className="secondary" disabled={disabled} onClick={()=>void action('resume')}>Resume assistant</button>
           :<button className="secondary" disabled={disabled} onClick={()=>void action('pause')}>Pause assistant</button>}
       </div>
