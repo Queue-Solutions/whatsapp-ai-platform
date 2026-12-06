@@ -4,7 +4,7 @@ import {GeoLocations,type LocationResolver} from './branch-location';
 import {btcBranchReply,btcCatalog,btcBranchRecords} from './btc-branches';
 import {technicalFailure,recoverableFailure,RECOVERY_FALLBACK_REASON} from './recovery';
 import {hasUnsupportedLink,offeredLinks} from './approved-links';
-import {needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext} from './branch-dialogue';
+import {explicitProduct,needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext} from './branch-dialogue';
 import {resolveContinuation,isProductChoiceContinuation,isShortAcceptance} from './conversation-context';
 import {unsolicitedBranches,scopeClarification,branchScope,normalizeIntent,matchingBranches} from './branch-scope';
 import { detectAttention, summarizeAttention } from './attention-detection';
@@ -249,7 +249,7 @@ export class GroundedStrategy implements ReplyStrategy {
     const classified=isProductDifferenceFollowUp(context)?null:await this.classifyIntent(context,sources);
     const useClassification=classified&&classified.confidence>=0.6?classified:null;
     const routed=useClassification?contextForIntent(context,useClassification,sources):context;
-    const classifiedProduct=useClassification?.product==='btc'||useClassification?.product==='jewelry'?useClassification.product:null;
+    const classifiedProduct=explicitProduct(context.text??'')??(useClassification?.product==='btc'||useClassification?.product==='jewelry'?useClassification.product:null);
     const classifiedNearest=useClassification?.intent==='nearest_branch';
     const classifiedOrigin=classifiedNearest
       ?{evidence:useClassification.originEvidence,query:useClassification.originQuery,latitude:useClassification.originLatitude,longitude:useClassification.originLongitude}:null;

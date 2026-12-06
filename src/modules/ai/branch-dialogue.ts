@@ -6,6 +6,15 @@ import {branchArea,branchName,branchTitle,plainNames} from './branch-names';
 
 export const bullionPattern=/\bbtc\b|\bbullion\b|\bgold (?:bars?|coins?)\b|سبائك|سبيكه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
 const jewelryPattern=/\bjewel(?:ry|lery)\b|مجوهرات|مشغولات|الماس|دبل|خواتم/;
+/** The product the customer's own words name, or null when they name none or both. */
+export function explicitProduct(text:string):'btc'|'jewelry'|null {
+  const t=normalizeIntent(text),btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
+  return btc===jewelry?null:btc?'btc':'jewelry';
+}
+/** Whether the text mentions this product at all. */
+export function mentionsProduct(text:string,product:'btc'|'jewelry'){
+  return (product==='btc'?bullionPattern:jewelryPattern).test(normalizeIntent(text));
+}
 export function productIntent(context:MessageContext):'btc'|'jewelry'|null {
   for(const text of [context.text??'',...(context.history??[]).filter(m=>m.role==='user').map(m=>m.content).reverse()]){
     const t=normalizeIntent(text),btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);

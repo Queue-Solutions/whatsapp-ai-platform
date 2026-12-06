@@ -58,12 +58,19 @@ export function validateFaq(faq: Faq, publish: boolean) {
     throw new Error('Add a question (up to 1,000 characters) and keep the answer under 10,000 characters.');
   if (publish && !faq.answer.trim()) throw new Error('Add an answer before approving this question.');
 }
+const hasArabic = (text = '') => /\p{Script=Arabic}/u.test(text);
 export function validateBranch(value: BranchValue, publish: boolean) {
   const parsed = branchSchema.safeParse(value);
   if (!!value.latitude?.trim() !== !!value.longitude?.trim()) throw new Error('Provide both latitude and longitude, or leave both blank.');
   if (!parsed.success) throw new Error(parsed.error.issues[0].message);
   if (publish && (!value.name.trim() || !value.address.trim() || !value.hours.trim()))
     throw new Error('Add the branch name, address and working hours before approving it.');
+  // Arabic chats name branches in Arabic, so an approved branch needs its Arabic
+  // name, and its Arabic area when it has an area, unless those are already Arabic.
+  if (publish && !hasArabic(value.name) && !value.nameAr?.trim())
+    throw new Error('Add the Arabic name (for example ارم زيا) before approving this branch, so Arabic chats show it in Arabic.');
+  if (publish && value.city?.trim() && !hasArabic(value.city) && !value.cityAr?.trim())
+    throw new Error('Add the Arabic area (for example القاهرة الجديدة) before approving this branch, so Arabic chats show it in Arabic.');
   if (publish && value.btcEnabled && (!value.btcHours?.trim() || !value.btcPhone?.trim()))
     throw new Error('Add the BTC working hours and BTC phone number before enabling BTC for this branch.');
   if (publish && value.maintenanceEnabled && !value.maintenanceHours?.trim())

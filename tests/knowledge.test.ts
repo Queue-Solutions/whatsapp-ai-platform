@@ -25,8 +25,20 @@ describe('business knowledge approval', () => {
     expect(() => validateBranch(branch, false)).not.toThrow();
     expect(() => validateBranch(branch, true)).toThrow('branch name');
     expect(() => validateBranch({ ...branch, name: 'فرع اختبار', address: 'عنوان اختباري', hours: 'مواعيد اختبارية' }, true)).not.toThrow();
-    expect(() => validateBranch({ ...branch, name: 'Test', address: 'Address', hours: 'Hours', btcEnabled:true }, true)).toThrow('BTC working hours');
-    expect(() => validateBranch({ ...branch, name: 'Test', address: 'Address', hours: 'Hours', maintenanceEnabled:true }, true)).toThrow('maintenance working hours');
+    const english = { ...branch, name: 'Test', nameAr: 'تست', address: 'Address', hours: 'Hours' };
+    expect(() => validateBranch({ ...english, btcEnabled:true }, true)).toThrow('BTC working hours');
+    expect(() => validateBranch({ ...english, maintenanceEnabled:true }, true)).toThrow('maintenance working hours');
+  });
+  it('needs the Arabic name and area before an English-named branch is approved, so Arabic chats never fall back to English', () => {
+    const english = { ...emptyBranch(), name: 'IRAM Test', city: 'Test City', address: 'Address', hours: 'Hours' };
+    expect(() => validateBranch(english, false)).not.toThrow();// Drafts may be saved without them.
+    expect(() => validateBranch(english, true)).toThrow('Arabic name');
+    expect(() => validateBranch({ ...english, nameAr: '   ' }, true)).toThrow('Arabic name');
+    expect(() => validateBranch({ ...english, nameAr: 'ارم تست' }, true)).toThrow('Arabic area');
+    expect(() => validateBranch({ ...english, nameAr: 'ارم تست', cityAr: 'مدينة تست' }, true)).not.toThrow();
+    expect(() => validateBranch({ ...english, city: '', nameAr: 'ارم تست' }, true)).not.toThrow();// No area, nothing to translate.
+    expect(() => validateBranch({ ...english, name: 'ارم تست', city: 'مدينة تست' }, true)).not.toThrow();// Already Arabic.
+    expect(() => validateBranch({ ...english, name: 'TJH تست', city: 'مدينة تست' }, true)).not.toThrow();
   });
   it('accepts Google Maps share links but rejects executable and misleading URLs', () => {
     for (const mapsUrl of ['https://maps.app.goo.gl/example','https://www.google.com/maps/place/example','https://goo.gl/maps/example'])

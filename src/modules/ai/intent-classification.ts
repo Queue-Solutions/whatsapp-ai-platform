@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {AI_MODEL,AI_REASONING_EFFORT,MAX_OUTPUT_TOKENS,MAX_REQUEST_BYTES} from './config';
-import {branchData} from './branch-dialogue';
+import {branchData,explicitProduct,mentionsProduct} from './branch-dialogue';
 import {branchMatches} from './branch-scope';
 import type {KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
@@ -121,7 +121,10 @@ export function buildIntentRequest(context:MessageContext,sources:KnowledgeSourc
 }
 
 export function contextForIntent(context:MessageContext,decision:IntentDecision,sources:KnowledgeSource[]):MessageContext {
-  const ar=decision.language==='ar',product=decision.product==='btc'?'BTC':decision.product==='jewelry'?(ar?'مجوهرات':'jewelry'):'';
+  // The product the customer names in the latest message outranks the classifier's
+  // label, which may have been carried over from an earlier turn.
+  const productKind=explicitProduct(context.text??'')??(decision.product==='btc'||decision.product==='jewelry'?decision.product:null);
+  const ar=decision.language==='ar',product=productKind==='btc'?'BTC':productKind==='jewelry'?(ar?'مجوهرات':'jewelry'):'';
   const branches=new Map(sources.map(source=>[source.label,branchData(source)]));
   // A model classifier may use history to understand a follow-up, but it must
   // never replace an explicit branch/city/area in the latest message. Resolve
@@ -141,15 +144,20 @@ export function contextForIntent(context:MessageContext,decision:IntentDecision,
     :decision.branchLabels;
   const names=selectedLabels.map(label=>branches.get(label)?.name)
     .filter((value):value is string=>!!value);
-  let text=decision.normalizedQuery;
+  // A rewrite that still names the other product (a label carried over from
+  // earlier turns) would look ambiguous and trigger a needless product question.
+  // The customer's own wording is the ground truth then.
+  const otherProduct=productKind==='btc'?'jewelry':productKind==='jewelry'?'btc':null;
+  const query=otherProduct&&mentionsProduct(decision.normalizedQuery,otherProduct)?(context.text??'').trim():decision.normalizedQuery;
+  let text=query;
   if(decision.intent==='branch'){
     const detail=decision.branchDetail==='address'?(ar?'عنوان موقع':'address location'):decision.branchDetail==='hours'?(ar?'مواعيد':'hours'):
       decision.branchDetail==='phone'?(ar?'رقم تليفون':'phone number'):'';
-    if(decision.branchMode==='directory')text=`${product} ${ar?'فروع':'branches'} ${names.join(' ')} ${decision.normalizedQuery}`.trim();
+    if(decision.branchMode==='directory')text=`${product} ${ar?'فروع':'branches'} ${names.join(' ')} ${query}`.trim();
     else if(names.length)text=`${product} ${ar?'فرع':'branch'} ${detail} ${names.join(' ')}`.trim();
-    else text=`${product} ${ar?'فروع':'branches'} ${decision.normalizedQuery}`.trim();
+    else text=`${product} ${ar?'فروع':'branches'} ${query}`.trim();
   }else if(decision.intent==='nearest_branch'){
-    text=`${ar?'اقرب فرع':'nearest branch'} ${product} ${decision.normalizedQuery}`.trim();
+    text=`${ar?'اقرب فرع':'nearest branch'} ${product} ${query}`.trim();
   }else if(decision.intent==='btc_question'&&!/\bbtc\b|سبائك/i.test(text))text=`BTC ${text}`;
   return {...context,text};
 }
