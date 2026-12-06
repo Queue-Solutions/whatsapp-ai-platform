@@ -17,7 +17,7 @@ describe('business knowledge approval', () => {
   });
   it('keeps branch and map answers blank and requires essential facts for approval', () => {
     expect(branchFields).toEqual([
-      ['name','What is this branch called?'],['city','Which city is this branch in?'],['address','What is the full street address?'],
+      ['name','What is this branch called?'],['city','Which city is this branch in?'],['nameAr','Arabic name, shown in Arabic chats'],['cityAr','Arabic city or area, shown in Arabic chats'],['address','What is the full street address?'],
       ['hours','Working hours'],['mapsUrl','What is the Google Maps link for this location?'],
     ]);
     const branch = emptyBranch();

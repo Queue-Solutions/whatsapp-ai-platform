@@ -34,7 +34,7 @@ describe('product-aware branch navigation',()=>{
   const directory='فروع المجوهرات:\n\n• TJH Maadi — Maadi\n\nاكتب اسم الفرع اللي يناسبك علشان أبعتلك العنوان الكامل ورابط الموقع.';
   expect(matchingBranches(text,[maadi])).toEqual([maadi]);
   const decision=await new GroundedStrategy(async()=>[maadi],usage,{complete}).reply({...base,text,history:[{role:'assistant',content:directory},{role:'user',content:'معادي'}]});
-  expect(decision.action).toBe('answer');expect(decision.text).toContain('TJH Maadi — Maadi');expect(decision.text).toContain('123 TJH Maadi Street');expect(complete).not.toHaveBeenCalled();expect(usage.reserve).not.toHaveBeenCalled();
+  expect(decision.action).toBe('answer');expect(decision.text).toContain('TJH Maadi - Maadi');expect(decision.text).toContain('123 TJH Maadi Street');expect(complete).not.toHaveBeenCalled();expect(usage.reserve).not.toHaveBeenCalled();
  });
  it.each(['Elmaadi','elmaadi','Almaadi','alarkan'])('removes an attached Arabizi article before matching a saved branch: %s',text=>{
   const maadi=branch('TJH Maadi','Maadi','MAADI'),arkan=branch('IRAM Arkan','6th of October City','ARKAN');
@@ -160,7 +160,7 @@ describe('product-aware branch navigation',()=>{
   const complete=vi.fn();
   const decision=await new GroundedStrategy(async()=>[cityStars,arkan],ledger(),{complete,classifyIntent}).reply({...base,text:'فرع مدينة نصر',
     history:[{role:'user',content:'فرع اركان'},{role:'assistant',content:'IRAM Arkan — 6th of October City'}]});
-  expect(decision.text).toContain('TJH City Stars — Nasr City');expect(decision.text).toContain('https://maps.app.goo.gl/STARS');
+  expect(decision.text).toContain('TJH City Stars - Nasr City');expect(decision.text).toContain('https://maps.app.goo.gl/STARS');
   expect(decision.text).not.toMatch(/Arkan|ARKAN|October/);expect(complete).not.toHaveBeenCalled();
  });
  it('uses every current New Cairo match instead of one stale classifier label',async()=>{
@@ -177,7 +177,7 @@ describe('product-aware branch navigation',()=>{
  it.each(['طب فرع مصر الجديدة','طب فرع هليوبوليس'])('maps Heliopolis aliases only to the Heliopolis branch: %s',async text=>{
   const korba=branch('IRAM Korba','Heliopolis','KORBA'),mivida=branch('TJH Mivida','New Cairo','MIVIDA'),complete=vi.fn(),usage=ledger();
   const decision=await new GroundedStrategy(async()=>[korba,mivida],usage,{complete}).reply({...base,text,history:[{role:'assistant',content:'فروع المجوهرات:\n\n• IRAM Korba — Heliopolis\n• TJH Mivida — New Cairo'}]});
-  expect(decision.text).toContain('IRAM Korba — Heliopolis');expect(decision.text).toContain('123 IRAM Korba Street');expect(decision.text).toContain('https://maps.app.goo.gl/KORBA');
+  expect(decision.text).toContain('IRAM Korba - Heliopolis');expect(decision.text).toContain('123 IRAM Korba Street');expect(decision.text).toContain('https://maps.app.goo.gl/KORBA');
   expect(decision.text).not.toMatch(/Mivida|MIVIDA/);expect(complete).not.toHaveBeenCalled();expect(usage.reserve).not.toHaveBeenCalled();
  });
  it.each(['IRAM Riverside','Alexandria','الاسكندرية'])('returns the selected branch address and stored map for %s without a paid model call',async text=>{

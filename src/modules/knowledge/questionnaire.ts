@@ -18,6 +18,8 @@ export const starterQuestions = [
 export const branchFields = [
   ['name', 'What is this branch called?'],
   ['city', 'Which city is this branch in?'],
+  ['nameAr', 'Arabic name, shown in Arabic chats'],
+  ['cityAr', 'Arabic city or area, shown in Arabic chats'],
   ['address', 'What is the full street address?'],
   ['hours', 'Working hours'],
   ['mapsUrl', 'What is the Google Maps link for this location?'],
@@ -26,6 +28,8 @@ export const branchFields = [
 const text = z.string().max(10000);
 export const branchSchema = z.object({
   name: z.string().max(200), city: z.string().max(100).optional(), address: text, hours: text,
+  // Optional Arabic presentation of the same branch, e.g. "ارم زيا" and "القاهرة الجديدة".
+  nameAr: z.string().max(200).optional(), cityAr: z.string().max(100).optional(),
   btcEnabled: z.boolean().default(false), btcHours: text.optional(), btcPhone: z.string().max(100).optional(),
   maintenanceEnabled: z.boolean().default(false), maintenanceHours: text.optional(),
   // Preserve older hidden values when an existing branch is edited.
@@ -47,7 +51,7 @@ export const branchSchema = z.object({
 export type BranchValue = z.infer<typeof branchSchema>;
 export type Faq = { id: string; question: string; answer: string; is_published: boolean; updated_at?: string };
 export type Branch = { id: string; fact_key: string; value: BranchValue; is_published: boolean; display_order?: number | null; updated_at?: string };
-export const emptyBranch = (): BranchValue => ({ name: '', city: '', address: '', hours: '', btcEnabled: false, btcHours: '', btcPhone: '', maintenanceEnabled: false, maintenanceHours: '', mapsUrl: '' });
+export const emptyBranch = (): BranchValue => ({ name: '', city: '', nameAr: '', cityAr: '', address: '', hours: '', btcEnabled: false, btcHours: '', btcPhone: '', maintenanceEnabled: false, maintenanceHours: '', mapsUrl: '' });
 
 export function validateFaq(faq: Faq, publish: boolean) {
   if (!faq.question.trim() || faq.question.length > 1000 || faq.answer.length > 10000)

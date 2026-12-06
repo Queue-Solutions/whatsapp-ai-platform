@@ -16,6 +16,7 @@ function fixture(sources=[makeFaq(),...records]){
  return {complete,reserve,load,strategy:new GroundedStrategy(load,{reserve,finish:vi.fn()},{complete})};
 }
 const numberedLines=(text:string)=>text.split('\n').filter(line=>/^\d+\. /.test(line));
+const plain=(line:string)=>line.replace(/\u200f/g,'');
 describe('BTC FAQ is the branch eligibility authority',()=>{
  it('renders exactly the eight FAQ branches, excludes jewelry-only branches and never calls the model',async()=>{
   const f=fixture();const decision=await f.strategy.reply(base);
@@ -65,7 +66,9 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
  });
  it.each(['التجمع','التجمع الخامس','القاهرة الجديدة','New Cairo','Fifth Settlement'])('resolves the New Cairo area alias %s to only eligible BTC branches',async text=>{
   const decision=await fixture().strategy.reply({...base,text});
-  expect(numberedLines(decision.text)).toEqual([`1. ${names[2]} — ${cities[2]}`,`2. ${names[3]} — ${cities[3]}`]);
+  // Arabic replies separate name and area with " - ", English with " — ".
+  const sep=/[\u0600-\u06ff]/.test(text)?' - ':' — ';
+  expect(numberedLines(decision.text).map(plain)).toEqual([`1. ${names[2]}${sep}${cities[2]}`,`2. ${names[3]}${sep}${cities[3]}`]);
   expect(decision.text).not.toMatch(/Korba|City stars|Maadi|Arkan|Alex|Mansoura/);
  });
  it.each(['fiftsh settlement','fith settlement','fifth setlement'])('fuzzily resolves a misspelled area without a typo dictionary: %s',async text=>{
@@ -104,7 +107,8 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
     mapsUrl:`https://maps.app.goo.gl/fixture${index}`,phone:'09999999999',hours:'Jewelry hours: 9 AM–10 PM',
   }})}:source);
   const decision=await fixture([makeFaq(),...localized]).strategy.reply({...base,text:'فيه فرع في التجمع؟'});
-  expect(numberedLines(decision.text)).toEqual(['1. IRAM Nox — القاهرة','2. TJH Mivida — القاهرة']);
+  // Arabic lines that start with a Latin brand carry a right-to-left mark after the number.
+  expect(numberedLines(decision.text)).toEqual(['1. \u200fIRAM Nox - القاهرة','2. \u200fTJH Mivida - القاهرة']);
   expect(decision.text).not.toMatch(/Korba|City stars|Maadi|Arkan|Alex|Mansoura/);
  });
  it('keeps a repeated Tagamo3 follow-up scoped to every eligible New Cairo branch',async()=>{
@@ -114,7 +118,7 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
   const complete=vi.fn(),usage={reserve:vi.fn(async()=>({status:'new' as const,id:'reservation'})),finish:vi.fn()};
   const decision=await new GroundedStrategy(async()=>[makeFaq(),...records],usage,{complete,classifyIntent}).reply({...base,text:'ايه منهم في التجمع؟',
     history:[{role:'user',content:'عندكم جنيهات دهب؟'},{role:'assistant',content:'الفروع المتاحة لخدمة BTC والسبائك: IRAM Nox, TJH Mivida'}]});
-  expect(numberedLines(decision.text)).toEqual([`1. ${names[2]} — ${cities[2]}`,`2. ${names[3]} — ${cities[3]}`]);
+  expect(numberedLines(decision.text).map(plain)).toEqual([`1. ${names[2]} - ${cities[2]}`,`2. ${names[3]} - ${cities[3]}`]);
   expect(decision.text).not.toMatch(/Korba|City stars|Maadi|Arkan|Alex|Mansoura/);expect(complete).not.toHaveBeenCalled();
  });
  it('does not let a stale classifier branch override the latest explicit BTC city',async()=>{

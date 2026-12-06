@@ -1,4 +1,5 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
+import {branchName} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {activeBranchRecord,branchData,sourceRef} from './branch-dialogue';
 import {matchingBranches,normalizeIntent} from './branch-scope';
@@ -44,7 +45,7 @@ export function branchServicesReply(context:MessageContext,sources:KnowledgeSour
     if(value.maintenanceEnabled===true)available.push(ar?'خدمة الصيانة':'maintenance service');
     else unavailable.push(ar?'خدمة الصيانة':'maintenance service');
   }
-  const name=value.name.trim();
+  const name=branchName(value as {name?:string;nameAr?:string},ar);
   const textReply=ar
     ? `${name} يقدم ${joined(available,true)}.${unavailable.length?` أما ${joined(unavailable,true)} فغير مفعلة لهذا الفرع حاليًا.`:''}`
     : `${name} offers ${joined(available,false)}.${unavailable.length?` ${joined(unavailable,false)} ${unavailable.length===1?'is':'are'} not currently enabled for this branch.`:''}`;

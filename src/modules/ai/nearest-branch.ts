@@ -1,4 +1,5 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
+import {branchName,branchSeparator,branchTitle} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {branchData,productIntent,productQuestion,sourceRef,orderedBranchSources,numberedBranchLines} from './branch-dialogue';
 import {btcCatalog,btcBranchRecords} from './btc-branches';
@@ -220,7 +221,7 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
       :repair
         ?ar?`بالنسبة لمنطقة ${query}، فروع الصيانة والعناية الفنية المسجلة فيها هي:`:`For ${query}, these are the registered maintenance branches:`
         :ar?`بالنسبة لمنطقة ${query}، فروع المجوهرات المسجلة فيها هي:`:`For ${query}, these are the registered jewelry branches:`;
-    const lines=numberedBranchLines(inArea.map(candidate=>{const data=branchData(candidate.source);return `${candidate.name}${data?.city?` — ${data.city}`:''}`;}));
+    const lines=numberedBranchLines(inArea.map(candidate=>branchTitle({...branchData(candidate.source),name:candidate.name},ar,candidate.name)));
     const footer=ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع'+(product==='btc'?' ورقم خدمة BTC.':'.')
       :'Type a branch number or name to receive its full address and location link'+(product==='btc'?' and BTC phone number.':'.');
     return {action:'answer',reason:'approved_knowledge',sources:[...new Map([...serviceSources,...inArea.map(candidate=>candidate.source)].map(source=>[source.id,source])).values()].map(sourceRef),
@@ -271,13 +272,13 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   const nearest=ranked[0],shown=ranked.slice(0,3),complete=mapped.length===expected;
   const serviceName=repair?(ar?'للصيانة':'maintenance'):product==='btc'?(ar?'لخدمة BTC والسبائك':'BTC / bullion'):ar?'للمجوهرات':'jewelry';
   const km=(value:number)=>value<1?(ar?'أقل من 1 كم':'less than 1 km'):`${value.toFixed(1)} ${ar?'كم':'km'}`;
-  const intro=ar?`أقرب فرع ${serviceName} ${area?'لمنطقتك':'لموقعك'} هو ${nearest.name}، على بعد ${approximate.has(nearest.source.id)||area?'حوالي ':''}${km(nearest.distance)}.\n\nدي أقرب الفروع${area?' من مركز المنطقة تقريبًا':''}:`
-    :`The nearest ${serviceName} branch to ${area?'your area':'you'} is ${nearest.name}, ${approximate.has(nearest.source.id)||area?'about ':''}${km(nearest.distance)} away.\n\nHere are the closest options${area?' from the approximate area centre':''}:`;
+  const intro=ar?`أقرب فرع ${serviceName} ${area?'لمنطقتك':'لموقعك'} هو ${branchName({...branchData(nearest.source),name:nearest.name},ar,nearest.name)}، على بعد ${approximate.has(nearest.source.id)||area?'حوالي ':''}${km(nearest.distance)}.\n\nدي أقرب الفروع${area?' من مركز المنطقة تقريبًا':''}:`
+    :`The nearest ${serviceName} branch to ${area?'your area':'you'} is ${branchName({...branchData(nearest.source),name:nearest.name},ar,nearest.name)}, ${approximate.has(nearest.source.id)||area?'about ':''}${km(nearest.distance)} away.\n\nHere are the closest options${area?' from the approximate area centre':''}:`;
   const caveat=ar?`المسافات بخط مستقيم وليست مسافة الطريق${approximate.size?'، والمسافات المعلّمة (تقريبي) تقديرية لعدم توفر موقع دقيق للفرع':''}.`
     :`Distances are straight-line, not driving distances${approximate.size?'. Those marked (approx.) are estimates because the branch has no exact pin':''}.`;
   const coverage=complete?'':ar?'بعض الفروع غير مشمولة في المقارنة لعدم توفر موقعها، وقد يكون أحدها أقرب.'
     :'Some branches without location data are not included, and one of them could be closer.';
-  const lines=numberedBranchLines(shown.map(m=>`${m.name}${branchData(m.source)?.city?.trim()?` — ${branchData(m.source)!.city.trim()}`:''} — ${km(m.distance)}${approximate.has(m.source.id)?(ar?' (تقريبي)':' (approx.)'):''}`));
+  const lines=numberedBranchLines(shown.map(m=>`${branchTitle({...branchData(m.source),name:m.name},ar,m.name)}${branchSeparator(ar)}${km(m.distance)}${approximate.has(m.source.id)?(ar?' (تقريبي)':' (approx.)'):''}`));
   return {action:'answer',reason:'approved_knowledge',sources:[...new Map([...serviceSources,...candidates.slice(0,32).map(c=>c.source)].map(s=>[s.id,s])).values()].map(sourceRef),text:[intro,lines.join('\n'),caveat,coverage,
     ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع'+(product==='btc'?' ورقم خدمة BTC.':'.')
       :'Type a branch number or name to receive its full address and location link'+(product==='btc'?' and BTC phone number.':'.'),

@@ -1,6 +1,7 @@
 import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {customerLanguage} from './language';
+import {plainNames} from './branch-names';
 import {isProductDifferenceFollowUp,isProductExplanationRequest} from './product-explanation';
 export const normalizeIntent=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g,'').replace(/[إأآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/سبايك/g,'سبائك');
 const focusedDetail=/\b(?:hours|opening|closing|payment|cards?|delivery|prices?|refund|warranty|parking)\b|(?:مواعيد|ساعات|دفع|فيزا|اسعار|سعر|استرجاع|استبدال|ضمان|ركنه)/;
@@ -90,8 +91,8 @@ export function branchMatches(text:string,sources:KnowledgeSource[]):{sources:Kn
     const d=JSON.parse(source.content);
     if(d.category!=='branch')return {source,name:0,city:0,address:0};
     const aliases=Array.isArray(d.searchAliases)?d.searchAliases:[];
-    const nameWords=locationWords([d.value?.name,...aliases.map((alias:Record<string,string>)=>alias?.name)].filter(Boolean).join(' '));
-    const cityWords=locationWords([d.value?.city,...aliases.map((alias:Record<string,string>)=>alias?.city)].filter(Boolean).join(' '));
+    const nameWords=locationWords([d.value?.name,d.value?.nameAr,...aliases.map((alias:Record<string,string>)=>alias?.name)].filter(Boolean).join(' '));
+    const cityWords=locationWords([d.value?.city,d.value?.cityAr,...aliases.map((alias:Record<string,string>)=>alias?.city)].filter(Boolean).join(' '));
     const addressWords=locationWords([d.value?.address,...aliases.map((alias:Record<string,string>)=>alias?.address)].filter(Boolean).join(' '));
     const matches=(candidates:string[])=>[...new Set(candidates.filter(meaningful))]
       .filter(candidate=>[...words].some(word=>locationWordClose(word,candidate))).length;
@@ -145,7 +146,7 @@ export function unsolicitedBranches(context:MessageContext,decision:Pick<AgentDe
   const scope=branchScope(context,available);if(scope==='directory')return false;
   const branchSources=available.filter(isBranchSource);
   const cited=branchSources.filter(s=>decision.sources.some(ref=>ref.id===s.id&&ref.kind===s.kind));
-  const named=branchSources.filter(s=>{try{const d=JSON.parse(s.content);const name=String(d.value?.name??'');const address=String(d.value?.address??'');const text=normalizeIntent(decision.text);return [name,address].some(v=>v.length>4&&text.includes(normalizeIntent(v)));}catch{return false;}});
+  const named=branchSources.filter(s=>{try{const d=JSON.parse(s.content);const name=String(d.value?.name??'');const nameAr=String(d.value?.nameAr??'');const address=String(d.value?.address??'');const text=normalizeIntent(plainNames(decision.text));return [name,nameAr,address].some(v=>v.length>4&&text.includes(normalizeIntent(v)));}catch{return false;}});
   return scope==='none'?(lines.length>0||cited.length>0||named.length>0):(lines.length>1||named.length>1||(cited.length>1&&decision.text.length>500));
 }
 export function scopeClarification(context:MessageContext):AgentDecision {

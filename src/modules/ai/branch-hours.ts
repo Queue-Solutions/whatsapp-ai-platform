@@ -1,4 +1,5 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
+import {branchName} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {activeBranchRecord,branchData,orderedBranchSources,productIntent,sourceRef} from './branch-dialogue';
 import {normalizeIntent} from './branch-scope';
@@ -123,8 +124,9 @@ export function branchOpenNowReply(context:MessageContext,sources:KnowledgeSourc
   }else hours=value.hours?.trim()??'';
   if(!hours)return null;
   const ar=(context.language??replyLanguage(originalText))==='ar',schedule=parseWorkingHours(hours);
-  const text=schedule?statusText(value.name,schedule,now,ar):(ar
-    ?`لا أستطيع تحديد حالة فرع ${value.name} الآن بدقة من صيغة المواعيد المحفوظة. مواعيد العمل: ${hours}`
-    :`I can’t reliably determine whether ${value.name} is open right now from the saved schedule format. Working hours: ${hours}`);
+  const name=branchName(value,ar);
+  const text=schedule?statusText(name,schedule,now,ar):(ar
+    ?`لا أستطيع تحديد حالة فرع ${name} الآن بدقة من صيغة المواعيد المحفوظة. مواعيد العمل: ${hours}`
+    :`I can’t reliably determine whether ${name} is open right now from the saved schedule format. Working hours: ${hours}`);
   return {action:'answer',reason:'approved_knowledge',sources:orderedBranchSources([...new Map(refs.map(source=>[source.id,source])).values()]).map(sourceRef),text};
 }

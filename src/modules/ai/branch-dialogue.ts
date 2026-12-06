@@ -2,6 +2,7 @@ import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {branchScope,normalizeIntent,matchingBranches,locationWords} from './branch-scope';
 import {customerLanguage} from './language';
+import {branchArea,branchName,branchTitle,plainNames} from './branch-names';
 
 export const bullionPattern=/\bbtc\b|\bbullion\b|\bgold (?:bars?|coins?)\b|سبائك|سبيكه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
 const jewelryPattern=/\bjewel(?:ry|lery)\b|مجوهرات|مشغولات|الماس|دبل|خواتم/;
@@ -68,7 +69,7 @@ export function branchReplyArabic(context:MessageContext){
 }
 function numberedBranchChoices(content:string,sources:KnowledgeSource[]){
   return content.split(/\r?\n/).flatMap(line=>{
-    const match=line.trim().match(/^(\d{1,2})[.)]\s+(.+)$/);if(!match)return [];
+    const match=plainNames(line).trim().match(/^(\d{1,2})[.)]\s+(.+)$/);if(!match)return [];
     const records=matchingBranches(match[2],sources);
     return records.length===1?[{number:Number(match[1]),records}]:[];
   });
@@ -106,11 +107,14 @@ export function contextualBranchRecords(context:MessageContext,sources:Knowledge
   if(displayed)return displayed.records;
   if(!wantsBranchDetails(context.text??''))return [];
   for(const message of [...(context.history??[])].reverse().filter(item=>item.role==='assistant')){
-    const words=new Set(locationWords(message.content));
+    const words=new Set(locationWords(plainNames(message.content)));
     const records=sources.filter(source=>{
       const value=branchData(source);if(!value?.name)return false;
-      const identity=locationWords(value.name).filter(word=>!['iram','tjh','branch','store','mall','hotel','the','el','al','فرع','الفرع','فندق','مول'].includes(word));
-      return identity.length>0&&identity.every(word=>words.has(word));
+      // The directory may have shown the English or the saved Arabic name.
+      return [value.name,value.nameAr].some(name=>{
+        const identity=locationWords(name??'').filter(word=>!['iram','tjh','ارم','branch','store','mall','hotel','the','el','al','فرع','الفرع','فندق','مول'].includes(word));
+        return identity.length>0&&identity.every(word=>words.has(word));
+      });
     });
     if(records.length>1)return orderedBranchSources(records);
   }
@@ -140,13 +144,14 @@ export function isLocationRequest(context:MessageContext,sources:KnowledgeSource
 export function needsProductQuestion(context:MessageContext,sources:KnowledgeSource[]){
   return sources.some(s=>branchData(s))&&branchScope(context,sources)!=='none'&&!productIntent(context);
 }
+const arabicNames=(value:Record<string,string>)=>({...(value.nameAr?.trim()?{nameAr:value.nameAr.trim()}:{}),...(value.cityAr?.trim()?{cityAr:value.cityAr.trim()}:{})});
 /** Branch addresses and general hours must not leak into a directory or BTC service answer. */
 export function branchSourceContent(context:MessageContext,source:KnowledgeSource,sources:KnowledgeSource[]){
   const value=branchData(source);if(!value)return source.content;
   if(branchScope(context,sources)==='directory'||(productIntent(context)==='btc'&&!isLocationRequest(context,sources))){
-    return JSON.stringify({category:'branch',value:{name:value.name,city:value.city??''}});
+    return JSON.stringify({category:'branch',value:{name:value.name,city:value.city??'',...arabicNames(value)}});
   }
-  if(productIntent(context)==='btc')return JSON.stringify({category:'branch',value:{name:value.name,city:value.city??'',address:value.address,mapsUrl:value.mapsUrl}});
+  if(productIntent(context)==='btc')return JSON.stringify({category:'branch',value:{name:value.name,city:value.city??'',...arabicNames(value),address:value.address,mapsUrl:value.mapsUrl}});
   return source.content;
 }
 /** Render confirmed record fields, never model-generated addresses or map links. */
@@ -159,18 +164,19 @@ export function renderBranchAnswer(context:MessageContext,decision:AgentDecision
     // instead of asking the customer to pick from a list of one.
     const d=branchData(records[0])!;
     if(d.address?.trim()){
-      const place=d.city?.trim()||d.name.trim();
+      const place=branchArea(d,ar)||branchName(d,ar);
       return {...decision,text:`${ar?`أيوه، عندنا فرع في ${place}:`:`Yes — we have a branch in ${place}:`}\n\n${branchDetailText(d,ar,false)}`};
     }
   }
   if(scope==='directory'&&productIntent(context)==='jewelry'&&records.length){
-    const lines=numberedBranchLines(records.map(s=>{const d=branchData(s)!;return `${d.name.trim()}${d.city?.trim()?` — ${d.city.trim()}`:''}`;}));
+    const lines=numberedBranchLines(records.map(s=>branchTitle(branchData(s),ar)));
     const allCount=sources.filter(source=>branchData(source)).length;
     const cities=[...new Set(records.map(source=>branchData(source)?.city?.trim()).filter(Boolean))];
+    const area=cities.length===1?branchArea(branchData(records[0]),ar):'';
     const intro=records.length===allCount
       ?ar?'أكيد، دي كل فروع المجوهرات عندنا:':'Sure — here are all our jewelry branches:'
       :cities.length===1
-        ?ar?`أكيد، دي فروع المجوهرات المتاحة في ${cities[0]}:`:`Sure — here are our jewelry branches in ${cities[0]}:`
+        ?ar?`أكيد، دي فروع المجوهرات المتاحة في ${area}:`:`Sure — here are our jewelry branches in ${area}:`
         :ar?'أكيد، دي فروع المجوهرات المطابقة لطلبك:':'Sure — here are the jewelry branches matching your request:';
     return {...decision,text:`${intro}\n\n${lines.join('\n')}\n\n${ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع.':'Reply with a branch number or name for its full address and location link.'}`};
   }
@@ -189,8 +195,8 @@ export function renderBranchAnswer(context:MessageContext,decision:AgentDecision
 }
 
 export function branchDetailText(value:Record<string,string>,ar:boolean,acknowledge=true){
-  const name=value.name.trim(),city=value.city?.trim(),address=value.address.trim(),mapsUrl=value.mapsUrl?.trim();
-  return `${acknowledge?(ar?`أكيد، دي تفاصيل موقع ${name}:\n\n`:`Sure — here are the location details for ${name}:\n\n`):''}${name}${city?` — ${city}`:''}\n\n${address}\n\n${mapsUrl|| (ar?'رابط الموقع غير متاح لهذا الفرع حاليًا.':'A location link is not currently available for this branch.')}`;
+  const name=branchName(value,ar),address=value.address.trim(),mapsUrl=value.mapsUrl?.trim();
+  return `${acknowledge?(ar?`أكيد، دي تفاصيل موقع ${name}:\n\n`:`Sure — here are the location details for ${name}:\n\n`):''}${branchTitle(value,ar)}\n\n${address}\n\n${mapsUrl|| (ar?'رابط الموقع غير متاح لهذا الفرع حاليًا.':'A location link is not currently available for this branch.')}`;
 }
 
 function requestsBranchHours(text:string){
@@ -199,7 +205,7 @@ function requestsBranchHours(text:string){
 
 /** Render the approved hours field verbatim so a selected branch never depends on model retrieval. */
 function branchHoursText(value:Record<string,string>,ar:boolean){
-  const name=value.name.trim(),hours=value.hours?.trim(),exceptions=value.exceptions?.trim();
+  const name=branchName(value,ar),hours=value.hours?.trim(),exceptions=value.exceptions?.trim();
   return `${ar?`مواعيد عمل ${name}:`:`Opening hours for ${name}:`}\n\n${hours}${exceptions?`\n\n${ar?'مواعيد الإغلاق الأسبوعية أو العطلات:':'Weekly closures or holiday hours:'} ${exceptions}`:''}`;
 }
 

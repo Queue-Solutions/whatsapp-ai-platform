@@ -92,7 +92,7 @@ describe('nearest branch conversation',()=>{
     const question=await f.strategy.reply({...base,text:original,history:[]});
     expect(question.reason).toBe('branch_product_clarification');
     const result=await f.strategy.reply({...base,text:'مجوهرات',requestKey:'message:jewelry-nearest',history:[{role:'user',content:original},{role:'assistant',content:question.text}]});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — أقل من 1 كم');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba - Heliopolis - أقل من 1 كم');
     expect(result.text).not.toContain('فروع المجوهرات:');expect(f.locations.area).not.toHaveBeenCalled();
     expect(f.complete).not.toHaveBeenCalled();expect(f.reserve).not.toHaveBeenCalled();
   });
@@ -100,7 +100,7 @@ describe('nearest branch conversation',()=>{
     const f=fixture();vi.mocked(f.locations.area).mockResolvedValue(null);
     const text=`ايه اقرب فرع مجوهرات لو انا في ${area}؟`;
     const result=await f.strategy.reply({...base,text,requestKey:`message:${area}`,history:[]});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — أقل من 1 كم');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba - Heliopolis - أقل من 1 كم');
     expect(f.locations.area).not.toHaveBeenCalled();expect(f.complete).not.toHaveBeenCalled();
   });
   it('returns every eligible BTC branch registered in Tagamo3 before global distance ranking',async()=>{
@@ -109,7 +109,7 @@ describe('nearest branch conversation',()=>{
     const locations:LocationResolver={pin:vi.fn(),area:vi.fn()};
     const strategy=new GroundedStrategy(async()=>[localFaq,...localBranches],{reserve:vi.fn(),finish:vi.fn()},{complete:vi.fn()},'whatsapp',locations);
     const result=await strategy.reply({...base,text:'ايه اقرب فرع للتجمع الخامس؟',requestKey:'nearest:tagamo3',history:[{role:'user',content:'BTC'}]});
-    expect(result.text.split('\n').filter(line=>/^\d+\. /.test(line))).toEqual(['1. IRAM Nox — Fifth Settlement','2. TJH Mivida — New Cairo']);
+    expect(result.text.split('\n').filter(line=>/^\d+\. /.test(line))).toEqual(['1. \u200fIRAM Nox - Fifth Settlement','2. \u200fTJH Mivida - New Cairo']);
     expect(result.text).not.toContain('IRAM Korba');expect(locations.pin).not.toHaveBeenCalled();expect(locations.area).not.toHaveBeenCalled();
   });
   it('keeps a typed area in nearest-branch recovery after an unsuccessful location prompt',async()=>{
@@ -121,7 +121,7 @@ describe('nearest branch conversation',()=>{
       {role:'assistant',content:'لم أتمكن من تحديد هذه المنطقة بشكل مؤكد. يرجى إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لمقارنة المسافات.'},
     ];
     const result=await f.strategy.reply({...base,text:'مصر الجديدة',requestKey:'message:area-retry',history});
-    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba — Heliopolis — أقل من 1 كم');
+    expect(result.reason).toBe('approved_knowledge');expect(result.text).toContain('IRAM Korba - Heliopolis - أقل من 1 كم');
     expect(f.locations.area).not.toHaveBeenCalled();expect(f.complete).not.toHaveBeenCalled();
   });
   it('ranks only branches approved for the active maintenance service',async()=>{
@@ -162,7 +162,7 @@ describe('nearest branch conversation',()=>{
     const complete=vi.fn(),f={complete,strategy:new GroundedStrategy(async()=>[branches[0],branches[2],alex],{reserve:vi.fn(),finish:vi.fn()},{complete},'whatsapp',locations)};
     const result=await f.strategy.reply({...base,type:'location',text:'geo:31.2289,29.9512',history:[{role:'user',content:'عاوز اعرف اقرب فرع مجوهرات'},{role:'assistant',content:'في أي مدينة أو منطقة تتواجد؟ يمكنك أيضًا إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لتحديد أقرب فرع للمجوهرات.'}]});
     expect(result.text).toMatch(/^أقرب فرع للمجوهرات لموقعك هو IRAM Alex/);
-    expect(result.text).toContain('1. IRAM Alex — Alexandria');expect(result.text).toContain('(تقريبي)');
+    expect(result.text).toContain('1. \u200fIRAM Alex - Alexandria');expect(result.text).toContain('(تقريبي)');
     expect(area).toHaveBeenCalledWith('Alexandria',expect.any(Array));expect(area).not.toHaveBeenCalledWith(expect.stringContaining('31.2289'),expect.anything());
     expect(f.complete).not.toHaveBeenCalled();
   });

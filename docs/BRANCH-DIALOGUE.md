@@ -110,3 +110,14 @@ Personal follow-up tickets no longer disable branch assistance. Once contact col
   - the point lies within 3° of the business's own branches.
 
   The reply says the distances are from the approximate area centre. Branch facts still come only from the dashboard.
+
+## Arabic branch names (2026-12-06)
+
+Arabic conversations show each branch by its Arabic name and area, formatted `name - area`, for example `ارم زيا - القاهرة الجديدة` or `TJH ميفيدا - القاهرة الجديدة`. English conversations keep `IRAM ZIA — New Cairo`.
+- **Data, not code.** Each branch has two optional dashboard fields: **Arabic name** (`nameAr`) and **Arabic city or area** (`cityAr`). The house rule is IRAM → ارم and TJH stays TJH, but the saved value is used exactly as typed. A blank field falls back to the English value.
+- **One formatter.** `src/modules/ai/branch-names.ts` (`branchName`, `branchArea`, `branchTitle`) is used by every branch reply: jewelry directories and details, BTC directories and details, maintenance, nearest branch, opening hours and branch services. Approved catalog spellings are kept in English replies.
+- **Brand style.** The brand in ordinary sentences is still written IRAM. Saved Arabic names are marked internally (Unicode isolates) so the formatter keeps "ارم زيا" as saved; the markers are removed before sending. Model-written text is marked the same way (`protectBranchNames`).
+- **AI replies.** The model receives each branch's `display` line in the reply language and is told to write directory lines exactly as given. Prompt version `approved-knowledge-v23-gpt-5.4-mini`.
+- **Right-to-left layout.** WhatsApp picks a line's direction from its first letter. An Arabic line that starts with a Latin word (TJH, BTC, IRAM), including after a list number, gets an invisible right-to-left mark after the number. A fully English list item in an Arabic reply gets it too, while bilingual messages keep their English part left to right.
+- **Matching.** Customers can type the Arabic name or area; `nameAr` and `cityAr` are matched like the English values, and numbered picks from an Arabic list resolve to the same branch.
+- No database migration: the fields live in the existing branch JSON.

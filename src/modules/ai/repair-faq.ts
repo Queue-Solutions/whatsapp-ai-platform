@@ -1,4 +1,5 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
+import {branchName,branchTitle} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {locationWords,matchingBranches,normalizeIntent} from './branch-scope';
 import {branchData,sourceRef,numberedBranchLines,contextualBranchRecords,orderedBranchSources} from './branch-dialogue';
@@ -123,25 +124,27 @@ function structuredRepairReply(context:MessageContext,catalog:RepairBranchCatalo
   }).sort((a,b)=>a.order-b.order||a.index-b.index);
   const selected=requested.length?entries.filter(item=>item.records.some(record=>requested.includes(record.id))):entries;
   const ar=customerLanguage(context)==='ar';
+  // The branch as named to the customer (Arabic name and area in Arabic chats).
+  const titleOf=(entry:RepairBranchEntry,records:KnowledgeSource[])=>branchTitle({...(records.length===1?branchData(records[0]):null),name:entry.name},ar,entry.name);
   if(requested.length&&!selected.length){
-    const eligible=numberedBranchLines(entries.map(({entry,records})=>{const data=records.length===1?branchData(records[0]):null;return `${entry.name}${data?.city?` — ${data.city}`:''}`;}));
+    const eligible=numberedBranchLines(entries.map(({entry,records})=>titleOf(entry,records)));
     return {action:'answer',reason:'approved_knowledge',sources:catalog.sources.map(sourceRef),text:[
       ar?'الفرع المطلوب غير مفعّل لخدمة الصيانة حاليًا. فروع الصيانة المتاحة هي:':'That branch is not currently enabled for maintenance. The available maintenance branches are:',
       eligible.join('\n'),
     ].join('\n\n')};
   }
-  const cityOf=(records:KnowledgeSource[])=>{const data=records.length===1?branchData(records[0]):null;return data?.city?.trim()?` — ${data.city.trim()}`:'';};
+
   const hoursText=(value:string)=>ar?arabicSchedule(value):value;
   const sharedHours=new Set(selected.map(({entry})=>entry.hours?.trim()??'')).size===1?selected[0].entry.hours?.trim()??'':'';
   const refs=orderedBranchSources(selected.flatMap(item=>item.records));
   if(selected.length===1){
     const {entry,records}=selected[0];
     return {action:'answer',reason:'approved_knowledge',sources:refs.map(sourceRef),text:[
-      ar?`خدمة الصيانة متاحة في ${entry.name}${cityOf(records)}.`:`Maintenance is available at ${entry.name}${cityOf(records)}.`,
+      ar?`خدمة الصيانة متاحة في ${titleOf(entry,records)}.`:`Maintenance is available at ${titleOf(entry,records)}.`,
       `${ar?'مواعيد الصيانة':'Maintenance hours'}: ${hoursText(entry.hours??'')}`,
     ].join('\n\n')};
   }
-  const rows=selected.map(({entry,records})=>`${entry.name}${cityOf(records)}${sharedHours?'':`\n   ${ar?'مواعيد الصيانة':'Maintenance hours'}: ${hoursText(entry.hours??'')}`}`);
+  const rows=selected.map(({entry,records})=>`${titleOf(entry,records)}${sharedHours?'':`\n   ${ar?'مواعيد الصيانة':'Maintenance hours'}: ${hoursText(entry.hours??'')}`}`);
   return {action:'answer',reason:'approved_knowledge',sources:refs.map(sourceRef),text:[
     ar?'فروع الصيانة ومواعيد العمل:':'Maintenance branches and working hours:',
     numberedBranchLines(rows).join('\n'),
@@ -161,8 +164,9 @@ export function repairFaqReply(context:MessageContext,sources:KnowledgeSource[],
     const records=repairBranchRecords(entry,sources);
     return {entry,index,records,order:Math.min(...records.map(record=>record.branchOrder??Number.MAX_SAFE_INTEGER))};
   }).sort((a,b)=>a.order-b.order||a.index-b.index);
-  const branchNames=entries.map(item=>item.entry.name);
-  const text=customerLanguage(context)==='ar'?arabicRepairAnswer(value.answer,branchNames):numberedRepairAnswer(value.answer,branchNames);
+  const arabic=customerLanguage(context)==='ar';
+  const branchNames=entries.map(item=>branchName({...(item.records.length===1?branchData(item.records[0]):null),name:item.entry.name},arabic,item.entry.name));
+  const text=arabic?arabicRepairAnswer(value.answer,branchNames):numberedRepairAnswer(value.answer,branchNames);
   if(!text)return null;
   const ar=customerLanguage(context)==='ar';
   const acknowledgement=ar?'نقدر نساعدك في الصيانة والعناية الفنية.':'IRAM can help with maintenance and technical care.';

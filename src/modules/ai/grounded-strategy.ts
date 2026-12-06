@@ -1,4 +1,5 @@
 import {continuesNearestBranch,nearestBranchReply} from './nearest-branch';
+import {plainNames,protectBranchNames} from './branch-names';
 import {GeoLocations,type LocationResolver} from './branch-location';
 import {btcBranchReply,btcCatalog,btcBranchRecords} from './btc-branches';
 import {technicalFailure,recoverableFailure,RECOVERY_FALLBACK_REASON} from './recovery';
@@ -371,13 +372,13 @@ export class GroundedStrategy implements ReplyStrategy {
       decision=fallback(context,'invalid_intent_action');
     else if (result.decision.action === 'unavailable' || result.decision.action === 'handoff' || result.decision.action === 'complaint')
       decision = fallback(context, result.decision.action === 'complaint' ? 'complaint' : result.decision.action === 'handoff' ? 'human_requested' : 'answer_not_supported', result.decision.action === 'complaint' ? 'handoff' : result.decision.action);
-    else decision = { text: formatReply(formatBranchReply(result.decision.text,result.decision.branchLines)), action: result.decision.action, reason: 'approved_knowledge',
+    else decision = { text: formatReply(protectBranchNames(formatBranchReply(result.decision.text,result.decision.branchLines),available),{keepNameMarks:true}), action: result.decision.action, reason: 'approved_knowledge',
       sources: selected.map(s => ({ id: s!.id, kind: s!.kind, updatedAt: s!.updatedAt })) };
     if (decision.action === 'handoff' && result.decision.summary?.trim()) decision.attentionSummary = result.decision.summary.trim();
     if(unsolicitedBranches(routed,decision,available,result.decision.branchLines))decision=fallback(context,'invalid_intent_action');
     if(decision.action==='answer'&&productIntent(routed)==='btc'&&branchScope(routed,available)==='directory'&&!selected.some(s=>s?.kind==='faq'&&bullionPattern.test(normalizeIntent(s.content))))decision=knowledgeGap(context);
     const lastAssistant=[...(context.history??[])].reverse().find(m=>m.role==='assistant')?.content;
-    if(lastAssistant&&isShortAcceptance(context.text??'')&&normalizeIntent(decision.text)===normalizeIntent(lastAssistant))decision=scopeClarification(context);
+    if(lastAssistant&&isShortAcceptance(context.text??'')&&normalizeIntent(plainNames(decision.text))===normalizeIntent(plainNames(lastAssistant)))decision=scopeClarification(context);
     const rendered=renderBranchAnswer(routed,decision,available);
     const usedBranchRecord=rendered.text!==decision.text;decision=rendered;
     // Never let the model invent a link, even when it names a valid source.

@@ -143,7 +143,7 @@ describe('semantic intent classification',()=>{
       decision:decision({intent:'branch',language:'ar',product:'jewelry',branchMode:'detail',branchDetail:'address',branchLabels:['B1'],normalizedQuery:'عايز عنوان فرع نوكس'}),input:220,output:40,
     }))});
     const result=await strategy.reply({...context,text:'عنون فرع نوكي'});
-    expect(result.text).toContain('IRAM Nox — New Cairo');expect(result.text).toContain('Nox Mall, New Cairo');expect(result.text).toContain('https://maps.app.goo.gl/nox');
+    expect(result.text).toContain('IRAM Nox - New Cairo');expect(result.text).toContain('Nox Mall, New Cairo');expect(result.text).toContain('https://maps.app.goo.gl/nox');
     expect(complete).not.toHaveBeenCalled();
   });
 

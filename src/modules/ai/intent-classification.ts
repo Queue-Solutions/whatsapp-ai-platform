@@ -102,7 +102,7 @@ export function validatedContactName(decision:Pick<IntentDecision,'contactName'>
   return evidenceText(message).includes(evidenceText(name))?name:null;
 }
 export function buildIntentRequest(context:MessageContext,sources:KnowledgeSource[]){
-  const branchCatalog=sources.flatMap((source,index)=>{const value=branchData(source);return value?[{label:source.label,name:value.name,city:value.city??'',address:value.address??'',order:source.branchOrder??index}]:[];})
+  const branchCatalog=sources.flatMap((source,index)=>{const value=branchData(source);return value?[{label:source.label,name:value.name,city:value.city??'',...(value.nameAr?.trim()?{arabicName:value.nameAr.trim()}:{}),...(value.cityAr?.trim()?{arabicCity:value.cityAr.trim()}:{}),address:value.address??'',order:source.branchOrder??index}]:[];})
     .sort((a,b)=>a.order-b.order);
   const allowedLabels=branchCatalog.map(branch=>branch.label);
   const faqTopics=sources.map(faqQuestion).filter((value):value is string=>!!value);
