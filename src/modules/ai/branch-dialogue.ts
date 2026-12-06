@@ -211,6 +211,18 @@ export function branchDetailText(value:Record<string,string>,ar:boolean,acknowle
 function requestsBranchHours(text:string){
   return /\b(?:hours|opening|closing|open|close|times?)\b|(?:مواعيد|ساعات العمل|فاتحين|بيفتح|بتفتح|يقفل|بتقفل)/.test(normalizeIntent(text));
 }
+/**
+ * The branch detail the customer's own words ask for. The classifier's rewrite
+ * can drop it (for example "مواعيده ايه؟" labelled as a general branch
+ * question), so these words decide what the reply answers.
+ */
+export function requestedDetail(text:string):'hours'|'phone'|'address'|null {
+  const t=normalizeIntent(text);
+  if(requestsBranchHours(text))return 'hours';
+  if(/\b(?:phone|number|call|mobile|whatsapp)\b|رقم|تليفون|تلفون|موبايل|نمره|اتصل|اكلم/.test(t))return 'phone';
+  if(/\b(?:address|location|directions?|maps?)\b|عنوان|لوكيشن|موقع|خريطه/.test(t))return 'address';
+  return null;
+}
 
 /** Render the approved hours field verbatim so a selected branch never depends on model retrieval. */
 function branchHoursText(value:Record<string,string>,ar:boolean){

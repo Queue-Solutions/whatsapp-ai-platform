@@ -126,3 +126,7 @@ Arabic conversations show each branch by its Arabic name and area, formatted `na
 ## Products the customer names (2026-12-06)
 
 The customer's own words decide the product. When the latest message names exactly one product (BTC, bullion, gold bars or coins, سبائك, جنيهات دهب; or jewelry, مجوهرات), that product is used, even if the classifier carried the previous product forward from earlier in the chat. The classifier's product is used only when the message names none, and the "jewelry or BTC?" question is asked only when neither the message nor the conversation settles it, or when the customer names both. When the classifier's rewritten query still names the old product, the customer's own words are used for branch matching instead. Voice-note transcripts follow the same rule.
+
+## Details the customer asks for (2026-12-06)
+
+When the customer asks for one detail of a branch (its hours, phone or location, in any wording such as "مواعيده ايه؟" or "what time does it open?"), their own words decide which detail the reply gives (`requestedDetail`). The classifier may label the question as a general branch question and rewrite it; the rewrite keeps the requested detail, so the hours are answered the first time instead of the location card being sent again.

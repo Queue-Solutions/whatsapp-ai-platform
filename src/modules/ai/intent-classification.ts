@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {AI_MODEL,AI_REASONING_EFFORT,MAX_OUTPUT_TOKENS,MAX_REQUEST_BYTES} from './config';
-import {branchData,explicitProduct,mentionsProduct} from './branch-dialogue';
+import {branchData,explicitProduct,mentionsProduct,requestedDetail} from './branch-dialogue';
 import {branchMatches} from './branch-scope';
 import type {KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
@@ -151,11 +151,14 @@ export function contextForIntent(context:MessageContext,decision:IntentDecision,
   const query=otherProduct&&mentionsProduct(decision.normalizedQuery,otherProduct)?(context.text??'').trim():decision.normalizedQuery;
   let text=query;
   if(decision.intent==='branch'){
-    const detail=decision.branchDetail==='address'?(ar?'عنوان موقع':'address location'):decision.branchDetail==='hours'?(ar?'مواعيد':'hours'):
-      decision.branchDetail==='phone'?(ar?'رقم تليفون':'phone number'):'';
+    // The detail the customer's own words ask for outranks the classifier's label.
+    const asked=requestedDetail(context.text??'')??(['address','hours','phone'].includes(decision.branchDetail)?decision.branchDetail:null);
+    const detail=asked==='address'?(ar?'عنوان موقع':'address location'):asked==='hours'?(ar?'مواعيد':'hours'):
+      asked==='phone'?(ar?'رقم تليفون':'phone number'):'';
     if(decision.branchMode==='directory')text=`${product} ${ar?'فروع':'branches'} ${names.join(' ')} ${query}`.trim();
     else if(names.length)text=`${product} ${ar?'فرع':'branch'} ${detail} ${names.join(' ')}`.trim();
     else text=`${product} ${ar?'فروع':'branches'} ${query}`.trim();
+    if(asked&&requestedDetail(text)!==asked)text=`${text} ${detail}`;
   }else if(decision.intent==='nearest_branch'){
     text=`${ar?'اقرب فرع':'nearest branch'} ${product} ${query}`.trim();
   }else if(decision.intent==='btc_question'&&!/\bbtc\b|سبائك/i.test(text))text=`BTC ${text}`;
