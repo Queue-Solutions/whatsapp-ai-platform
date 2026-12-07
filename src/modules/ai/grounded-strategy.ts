@@ -4,6 +4,7 @@ import {GeoLocations,type LocationResolver} from './branch-location';
 import {btcBranchReply,btcCatalog,btcBranchRecords} from './btc-branches';
 import {technicalFailure,recoverableFailure,RECOVERY_FALLBACK_REASON} from './recovery';
 import {hasUnsupportedLink,offeredLinks} from './approved-links';
+import {surveyThanks} from '../surveys/survey';
 import {explicitProduct,needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext} from './branch-dialogue';
 import {resolveContinuation,isProductChoiceContinuation,isShortAcceptance} from './conversation-context';
 import {unsolicitedBranches,scopeClarification,branchScope,normalizeIntent,matchingBranches} from './branch-scope';
@@ -174,6 +175,11 @@ export class GroundedStrategy implements ReplyStrategy {
     // Reactions and stickers are acknowledgements, not questions: stay quiet
     // instead of answering an emoji with a "no confirmed information" reply.
     if (['reaction','sticker'].includes(context.type)) return {text:'',action:'suppress',reason:'non_verbal_message',sources:[]};
+    // A tapped survey rating gets a thank-you that fits the score. Any other
+    // tapped option (an old or repeated survey tap) needs no reply.
+    if (context.type==='interactive') return context.surveyRating
+      ?{text:surveyThanks(context.surveyRating.score,context.surveyRating.language),action:'clarify',reason:'social_survey_thanks',sources:[]}
+      :{text:'',action:'suppress',reason:'unrecognized_interactive_reply',sources:[]};
     // A transcribed voice note is answered like the same words typed.
     const transcribed=context.type==='audio'&&!!context.text?.trim();
     if ((!['text','location'].includes(context.type)&&!transcribed) || !context.text?.trim()) return mediaReply(context);

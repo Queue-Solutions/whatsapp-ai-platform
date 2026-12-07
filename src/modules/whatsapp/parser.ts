@@ -9,6 +9,7 @@ function directCustomerTurn(value:unknown) {
   const context=item.context;
   return !('group_id' in item)&&item.is_echo!==true&&!(context&&typeof context==='object'&&'group_id' in context);
 }
+const tapped=z.object({id:z.string().min(1).max(256),title:z.string().max(100)});
 const timestamp=z.string().regex(/^\d{1,12}$/).refine(v=>Number(v)<=253402300799);
 const message=z.object({
   id:z.string().min(1),from:phone.optional(),from_user_id:bsuid.optional(),timestamp,
@@ -17,6 +18,8 @@ const message=z.object({
   // A malformed audio object only loses playback; the message itself is still recorded.
   audio:z.object({id:z.string().regex(/^\d{1,100}$/)}).optional().catch(undefined),
   location:z.object({latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180)}).optional(),
+  // A tapped list option or reply button. A malformed one is recorded as an unreadable message.
+  interactive:z.object({type:z.string(),list_reply:tapped.optional(),button_reply:tapped.optional()}).optional().catch(undefined),
   system:z.object({type:z.string(),wa_id:phone.optional(),user_id:bsuid.optional(),previous_user_id:bsuid.optional()}).optional(),
 }).refine(v=>(v.type!=='text'||v.text!==undefined)&&(v.type!=='location'||v.location!==undefined));
 const messageValue=z.object({
@@ -87,8 +90,12 @@ export function parseWebhook(input:unknown):{messages:IncomingMessage[];statuses
       const contact=matches[0];
       if(contact&&((m.from&&contact.wa_id&&m.from!==contact.wa_id)||(m.from_user_id&&contact.user_id&&m.from_user_id!==contact.user_id)))throw new Error('Conflicting sender identity');
       const userId=m.from_user_id??contact?.user_id;
+      const choice=m.type==='interactive'?m.interactive?.list_reply??m.interactive?.button_reply:undefined;
       const incoming={phoneNumberId,providerMessageId:m.id,from:m.from??contact?.wa_id??userId!,userId,
-        username:contact?.profile?.username,displayName:contact?.profile?.name,occurredAt,type:m.type,mediaId:mediaIdOf(m),text:m.type==='location'?`geo:${m.location!.latitude},${m.location!.longitude}`:m.type==='text'?m.text!.body:m.type==='image'?m.image?.caption??null:null};
+        username:contact?.profile?.username,displayName:contact?.profile?.name,occurredAt,type:m.type,mediaId:mediaIdOf(m),
+        ...(choice?{replyId:choice.id}:{}),
+        text:m.type==='location'?`geo:${m.location!.latitude},${m.location!.longitude}`:m.type==='text'?m.text!.body:m.type==='image'?m.image?.caption??null
+          :choice?choice.title.trim()||null:null};
       messages.push(incoming);events.push({kind:'message',value:incoming});
     }
     for(const s of value.statuses??[]){

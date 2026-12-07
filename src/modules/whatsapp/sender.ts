@@ -16,13 +16,17 @@ export class MetaMessageSender implements MessageSender {
     if (!validMode || !connection.sendEnabled || reply.phone_number_id !== connection.phoneNumberId || !authorized) {
       throw new SendError(false, connection.mode === 'test' ? 'test_guard_rejected' : 'pilot_guard_rejected');
     }
+    if (reply.list && !validList(reply.body, reply.list)) throw new SendError(false, 'invalid_list_message');
     let response: Response;
     try {
       response = await this.request(`https://graph.facebook.com/${connection.graphVersion}/${reply.phone_number_id}/messages`, {
         method: "POST", headers: { Authorization: `Bearer ${connection.accessToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual",
           ...(bsuidPattern.test(reply.recipient)?{recipient:reply.recipient}:{to:reply.recipient}),
-          ...(reply.image_id
+          ...(reply.list
+            ? { type: "interactive", interactive: { type: "list", body: { text: reply.body },
+                action: { button: reply.list.button, sections: [{ title: reply.list.section, rows: reply.list.rows }] } } }
+            : reply.image_id
             ? { type: "image", image: { id: reply.image_id, ...(reply.body.trim() ? { caption: reply.body } : {}) } }
             : { type: "text", text: { preview_url: false, body: reply.body } }) }),
         signal: AbortSignal.timeout(8000),
@@ -44,6 +48,15 @@ export class MetaMessageSender implements MessageSender {
       return data.messages[0].id;
     } catch { throw new SendError(true, "meta_response_unknown"); }
   }
+}
+
+/** WhatsApp's list-message limits, checked before anything reaches Meta. */
+function validList(body:string,list:NonNullable<PreparedReply['list']>){
+  const size=(text:string)=>[...text].length;
+  const ids=new Set(list.rows.map(row=>row.id));
+  return size(body.trim())>=1&&size(body)<=4096&&size(list.button)>=1&&size(list.button)<=20&&size(list.section)>=1&&size(list.section)<=24
+    &&list.rows.length>=1&&list.rows.length<=10&&ids.size===list.rows.length
+    &&list.rows.every(row=>size(row.id)>=1&&size(row.id)<=200&&size(row.title)>=1&&size(row.title)<=24);
 }
 
 export const MAX_REPLY_IMAGE_BYTES=4*1024*1024;

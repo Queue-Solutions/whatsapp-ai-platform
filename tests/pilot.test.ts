@@ -323,6 +323,60 @@ describe('durable pilot guards',()=>{
   await expect(db.query("select public.prepare_manual_message($1,$2,$3,'text','x','9100',array[$4])",[owner,c.id,request,phone])).rejects.toThrow();
   await db.exec('reset role');
  });
+ it('guards satisfaction surveys like staff replies, keeps the assistant on and records only the surveyed customer’s first rating',async()=>{
+  await authorize();const c=await selectedTurn();
+  const request='cdcdcdcd-cdcd-4cdc-8cdc-cdcdcdcdcdcd',retry='cececece-cece-4cec-8cec-cececececece';
+  const args=[owner,c.id,request,'ar','Synthetic survey question','9100',[phone]];
+  const survey=(values:unknown[])=>rows<{v:{state:string;reply?:PreparedReply}}>('select public.prepare_satisfaction_survey($1,$2,$3,$4,$5,$6,$7) as v',values);
+  await expect(survey([viewer,...args.slice(1)])).rejects.toThrow('access denied');
+  await expect(survey([...args.slice(0,6),[second]])).rejects.toThrow('guard');
+  await expect(survey([...args.slice(0,5),'9999',[phone]])).rejects.toThrow('guard');
+  for(const [language,body] of [['fr','Synthetic'],['ar','  '],['ar','x'.repeat(1025)]])await expect(survey([...args.slice(0,3),language,body,...args.slice(5)])).rejects.toThrow('Invalid survey');
+  await db.query("update public.conversations set last_inbound_at=now()-interval '25 hours' where id=$1",[c.id]);
+  await expect(survey(args)).rejects.toThrow('window expired');
+  await db.query("update public.conversations set last_inbound_at=now() where id=$1",[c.id]);
+  const [first]=await survey(args);
+  expect(first.v).toMatchObject({state:'new',reply:{tenant_id:tenant,recipient:phone,body:'Synthetic survey question'}});
+  expect(await rows('select message_type,body,delivery_status from public.messages where id=$1',[first.v.reply!.outbound_id])).toEqual([{message_type:'interactive',body:'Synthetic survey question',delivery_status:'sending'}]);
+  // Unlike a personal reply, a survey does not pause the assistant.
+  expect(await rows('select automation_mode,attention_state from public.conversations where id=$1',[c.id])).toEqual([{automation_mode:'auto',attention_state:'none'}]);
+  expect((await survey(args))[0].v).toEqual({state:'sending'});
+  await expect(survey([...args.slice(0,3),'en',...args.slice(4)])).rejects.toThrow('identity conflict');
+  await expect(survey([owner,c.id,retry,'ar','Synthetic survey question','9100',[phone]])).rejects.toThrow('Survey already sent');
+  await db.query("select public.finish_manual_reply($1,'sent','wamid.synthetic-survey',null)",[request]);
+  const answer=(provider:string,from:string,score:number,channelPhone='9100')=>rows<{v:boolean}>('select public.record_survey_response($1,$2,$3,null,$4,$5) as v',[channelPhone,provider,from,request,score]);
+  expect((await answer('tap-other-customer',second,5))[0].v).toBe(false);
+  expect((await answer('tap-other-channel',phone,5,'9999'))[0].v).toBe(false);
+  expect((await rows<{v:boolean}>("select public.record_survey_response('9100','tap-unknown',$1,null,$2,5) as v",[phone,retry]))[0].v).toBe(false);
+  for(const score of [0,6,null])await expect(answer('tap-invalid',phone,score as number)).rejects.toThrow('Invalid survey response');
+  expect((await answer('tap-first',phone,2))[0].v).toBe(true);
+  expect((await answer('tap-first',phone,2))[0].v).toBe(true);// A webhook replay is idempotent.
+  expect((await answer('tap-later',phone,5))[0].v).toBe(false);// The first rating is kept.
+  expect(await rows('select score,response_provider_id from public.satisfaction_surveys where id=$1',[request])).toEqual([{score:2,response_provider_id:'tap-first'}]);
+  // A low rating flags the chat for staff while the assistant stays on.
+  expect(await rows('select automation_mode,attention_state,attention_reason from public.conversations where id=$1',[c.id])).toEqual([{automation_mode:'auto',attention_state:'waiting',attention_reason:'low_rating'}]);
+  expect(await rows("select event_type from public.conversation_events where conversation_id=$1 and event_type like 'survey%' order by event_type",[c.id])).toEqual([{event_type:'survey_answered'},{event_type:'survey_sent'}]);
+  // Only members of the tenant can read ratings; only the service role can send or record them.
+  const outsider='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  await db.query('insert into auth.users values($1)',[outsider]);await db.query("insert into public.tenant_memberships values($1,$2,'owner')",[other,outsider]);
+  for(const [user,count] of [[viewer,1],[outsider,0]] as const){
+   await db.query("select set_config('request.jwt.claim.sub',$1,false)",[user]);await db.exec('set role authenticated');
+   expect(await rows('select id from public.satisfaction_surveys')).toHaveLength(count);
+   await expect(survey(args)).rejects.toThrow(/permission denied/);
+   await expect(answer('tap-client',phone,5)).rejects.toThrow(/permission denied/);
+   await expect(db.query("update public.satisfaction_surveys set score=5")).rejects.toThrow();
+   await db.exec('reset role');
+  }
+ });
+ it('lets staff retry a survey whose send failed, but never one that may have been sent',async()=>{
+  await authorize();const c=await selectedTurn();
+  const send=(id:string)=>rows<{v:{state:string}}>("select public.prepare_satisfaction_survey($1,$2,$3,'en','Synthetic survey question','9100',$4) as v",[owner,c.id,id,[phone]]);
+  await send('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1');
+  await db.query("select public.finish_manual_reply('a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1','failed',null,'meta_http_400')");
+  expect((await send('b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2'))[0].v.state).toBe('new');
+  await db.query("select public.finish_manual_reply('b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2','needs_review',null,'network_outcome_unknown')");
+  await expect(send('c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3')).rejects.toThrow('Survey already sent');
+ });
  it('protects service-only controls and manual sends with tenant membership and both allowlists',async()=>{
   await authorize();const c=await selectedTurn();await db.query("update public.conversations set automation_mode='human' where id=$1",[c.id]);
   const request='dddddddd-dddd-4ddd-8ddd-dddddddddddd';

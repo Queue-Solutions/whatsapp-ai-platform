@@ -10,6 +10,8 @@ export interface IncomingMessage {
   occurredAt: string;
   type: string;
   text: string | null;
+  /** The id of the list option or button the customer tapped. */
+  replyId?: string;
 }
 export interface IdentityChange {
   phoneNumberId:string;
@@ -53,9 +55,13 @@ export interface PreparedReply {
   body: string;
   /** Meta media id of an uploaded photo; the body becomes its optional caption. */
   image_id?: string;
+  /** A WhatsApp list message (the satisfaction survey); the body is its text. */
+  list?: import('../surveys/survey').SurveyList;
 }
 export interface MessageContext {
   mediaId?:string;
+  /** The satisfaction rating this message (a tapped survey option) recorded. */
+  surveyRating?:{score:number;language:'ar'|'en'};
   moderationState?:string;
   blocked?:boolean;
   followUp?: import('../ai/follow-up').FollowUpContext;

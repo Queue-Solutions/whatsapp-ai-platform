@@ -1,5 +1,6 @@
 import {technicalFailure,AI_RECOVERY_SUMMARY} from '../ai/recovery';
 import {boundedHistorySince} from '../ai/conversation-context';
+import {parseSurveyReply} from '../surveys/survey';
 import type { AgentDecision } from '../ai/contracts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { WhatsAppConnection } from '../../config/whatsapp-connections';
@@ -27,6 +28,10 @@ export class SupabaseMessagingRepository implements MessagingRepository {
   async ingest(m: IncomingMessage) {
     if(m.phoneNumberId!==this.phoneNumberId) throw new Error('Channel mismatch');
     await this.assertChannel();
+    // A survey rating is recorded before the message, so the assistant sees it when replying.
+    const survey=m.type==='interactive'?parseSurveyReply(m.replyId):null;
+    if(survey)await this.rpc<boolean>('record_survey_response',{p_phone:m.phoneNumberId,p_provider_id:m.providerMessageId,
+      p_from:m.from,p_user_id:m.userId??null,p_survey:survey.surveyId,p_score:survey.score});
     await this.rpc('ingest_moderated_message',{p_phone:m.phoneNumberId,p_provider_id:m.providerMessageId,
       p_from:m.from,p_user_id:m.userId??null,p_username:m.username??null,p_name:m.displayName??null,p_occurred:m.occurredAt,p_type:m.type,p_body:m.text,p_media_id:m.mediaId??null});
   }
@@ -65,7 +70,7 @@ export class SupabaseMessagingRepository implements MessagingRepository {
   }
   async context(job: MessageJob): Promise<MessageContext> {
     this.assertJob(job);
-    const {data,error}=await this.db.from('messages').select('tenant_id,conversation_id,channel_id,body,message_type,media_id,moderation_state,occurred_at,created_at')
+    const {data,error}=await this.db.from('messages').select('tenant_id,conversation_id,channel_id,body,message_type,media_id,provider_message_id,moderation_state,occurred_at,created_at')
       .eq('id',job.inbound_message_id).eq('tenant_id',job.tenant_id).single();
     if(error || !data) throw new Error('Message context unavailable');
     const conversation=await this.db.from('conversations').select('customer_id,followup_purpose,followup_role,automation_mode,automation_epoch,status,last_inbound_at,context_reset_at,followup_state,followup_name,followup_phone,attention_state,attention_reason,attention_summary')
@@ -94,8 +99,13 @@ export class SupabaseMessagingRepository implements MessagingRepository {
     const eligible = assistantAvailable && !blocked && c.automation_mode === 'auto' && c.status === 'open' && ch.enabled && modeAllowed
       && job.automation_epoch === c.automation_epoch
       && ch.phone_number_id === this.phoneNumberId && Date.parse(c.last_inbound_at) >= Date.now() - (23*60+55)*60000;
+    // A tapped survey rating, recorded by the webhook against this exact message.
+    const rating=data.message_type==='interactive'&&data.provider_message_id?await this.db.from('satisfaction_surveys').select('score,language')
+      .eq('tenant_id',job.tenant_id).eq('conversation_id',data.conversation_id).eq('response_provider_id',data.provider_message_id).maybeSingle():null;
+    if(rating?.error)throw new Error('Survey rating unavailable');
     const activeFollowUp=['waiting','in_progress'].includes(c.attention_state)&&['collecting','ready','declined'].includes(c.followup_state);
-    return {tenantId:data.tenant_id,conversationId:data.conversation_id,text:data.body,type:data.message_type,mediaId:data.media_id??undefined,moderationState:data.moderation_state,blocked,eligible,history:boundedHistorySince(history,c.context_reset_at),
+    return {tenantId:data.tenant_id,conversationId:data.conversation_id,text:data.body,type:data.message_type,mediaId:data.media_id??undefined,
+      ...(rating?.data?{surveyRating:{score:rating.data.score as number,language:rating.data.language as 'ar'|'en'}}:{}),moderationState:data.moderation_state,blocked,eligible,history:boundedHistorySince(history,c.context_reset_at),
       followUp:activeFollowUp?{state:c.followup_state as 'collecting'|'ready'|'declined',purpose:c.followup_purpose==='career'?'career':undefined,role:c.followup_role,name:c.followup_name,phone:c.followup_phone,
         reason:c.attention_reason==='knowledge_gap'?'missing_business_information':c.attention_reason,summary:c.attention_summary}:undefined};
   }

@@ -4,7 +4,7 @@ import {useSearchParams} from 'next/navigation';
 import {GapFaqEditor} from './gap-faq-editor';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {KnowledgeEditor,type Membership} from '@/modules/admin/knowledge-editor';
-import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent,type MediaResult} from '@/modules/admin/inbox';
+import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent,type MediaResult,type Survey} from '@/modules/admin/inbox';
 
 const filters: {id:InboxFilter;label:string;empty:string}[] = [
   {id:'all',label:'All',empty:'No conversations yet. New WhatsApp messages will appear here.'},
@@ -132,13 +132,14 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
   const [faqTarget,setFaqTarget]=useState<{id:string;question:string}|null>(null);const [faqDirty,setFaqDirty]=useState(false);
   const [text,setText]=useState('');const [attempt,setAttempt]=useState<{id:string;text:string;blocked:boolean}|null>(null);
   const [photo,setPhoto]=useState<{blob:Blob;url:string}|null>(null);const photoInput=useRef<HTMLInputElement>(null);
+  const [survey,setSurvey]=useState<Survey|null>(null);const surveyAttempt=useRef<string|null>(null);
   useEffect(()=>()=>{if(photo)URL.revokeObjectURL(photo.url);},[photo]);
   useEffect(()=>{onDraft(!!text||!!photo||faqDirty);},[text,photo,faqDirty,onDraft]);
   async function choosePhoto(file:File|undefined){if(!file)return;setError('');
     try{const blob=await prepareReplyImage(file);setPhoto({blob,url:URL.createObjectURL(blob)});setAttempt(null);if(text.length>1024)setNotice('Captions can be up to 1,024 characters. Shorten the text before sending.');}
     catch(e){setError((e as Error).message);}finally{if(photoInput.current)photoInput.current.value='';}}
   useEffect(()=>{let active=true;if(c.attention_message_id)void repository.attentionMessage(tenant,c.id,c.attention_message_id).then(value=>{if(active)setGapMessage(value);}).catch(e=>{if(active)setError((e as Error).message);});return()=>{active=false;};},[repository,tenant,c.id,c.attention_message_id,reload]);
-  useEffect(()=>{let active=true;let running=false;const load=async()=>{if(running)return;running=true;try{const [m,e]=await Promise.all([repository.messages(tenant,c.id,limit),repository.events(tenant,c.id)]);if(active){setMessages(m);setEvents(e);setNow(Date.now());}}catch{if(active)setError('Could not refresh messages. Use Refresh to try again.');}finally{running=false;}};void load();const timer=setInterval(()=>void load(),10000);return()=>{active=false;clearInterval(timer);};},[repository,tenant,c.id,limit,reload]);
+  useEffect(()=>{let active=true;let running=false;const load=async()=>{if(running)return;running=true;try{const [m,e,v]=await Promise.all([repository.messages(tenant,c.id,limit),repository.events(tenant,c.id),repository.latestSurvey(tenant,c.id)]);if(active){setMessages(m);setEvents(e);setSurvey(v);setNow(Date.now());}}catch{if(active)setError('Could not refresh messages. Use Refresh to try again.');}finally{running=false;}};void load();const timer=setInterval(()=>void load(),10000);return()=>{active=false;clearInterval(timer);};},[repository,tenant,c.id,limit,reload]);
   useEffect(()=>{const el=messageList.current;if(!el||!messages.length)return;if(firstMessages.current||el.scrollHeight-el.scrollTop-el.clientHeight<100)el.scrollTop=el.scrollHeight;firstMessages.current=false;},[messages]);
   const gapMessage=loadedGapMessage?.id===c.attention_message_id?loadedGapMessage:null;
   const canSend=!c.blocked&&canEdit&&c.automation_mode==='human'&&c.attention_state==='in_progress'&&c.status==='open'&&Date.parse(c.last_inbound_at)>now-(23*60+55)*60000;
@@ -161,6 +162,20 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
     }catch(e){setAttempt({...pending,blocked:true});setError(`${(e as Error).message} Check the message list before composing another reply.`);}
     finally{setBusy(false);onWorking(false);setReload(n=>n+1);onRefresh();}
   }
+  // A survey sent in the last 24 hours (answered or not) blocks another one; the database enforces the same rule.
+  const windowOpen=Date.parse(c.last_inbound_at)>now-(23*60+55)*60000;
+  const recentSurvey=!!survey&&Date.parse(survey.created_at)>now-24*3600000;
+  async function sendSurvey(){
+    if(busy||!window.confirm('Send a 1–5 satisfaction survey to this customer on WhatsApp?'))return;
+    // Reuse the request id after an error so a retry can never send twice.
+    const id=surveyAttempt.current??crypto.randomUUID();surveyAttempt.current=id;
+    setBusy(true);onWorking(true);setError('');setNotice('');
+    try{
+      const state=await repository.sendSurvey(c.id,id);surveyAttempt.current=null;
+      setNotice(state==='sent'?'Survey sent. The rating appears here when the customer answers.':state==='failed'?'The survey could not be sent. Check the message status below.':'The survey may have been sent. Check WhatsApp; it will not be sent again automatically.');
+    }catch(e){setError((e as Error).message);if(/already sent|24 hours|blacklisted/.test((e as Error).message))surveyAttempt.current=null;}
+    finally{setBusy(false);onWorking(false);setReload(n=>n+1);onRefresh();}
+  }
   async function resetContext(){
     const draftWarning=text||photo||faqDirty?' Your unsaved reply or FAQ changes will also be discarded.':'';
     if(!window.confirm(`Reset the agent context? Previous messages will remain visible, but the AI will no longer use them.${draftWarning}`))return;
@@ -180,10 +195,11 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
   const hasActiveIssue=conversationHasActiveIssue(c);const flagged=conversationFlagged(c);
 
   return <section className="conversation-panel" aria-label={`Conversation with ${c.name}`}>
-    <div className="conversation-header"><div><h2>{c.name}</h2><span className="customer-number" dir="ltr">{c.phone?<a href={`tel:+${c.phone}`}>+{c.phone}</a>:c.username?`@${c.username} · Phone number not shared`:'Phone number not shared'}</span><span className={`mode-label ${conversationAssistantEnabled(c,assistantAvailability)?'':'human'}`}>{conversationStateLabel(c,assistantAvailability)}</span>{c.is_complaint&&<span className="complaint-chip">Complaint</span>}</div>
+    <div className="conversation-header"><div><h2>{c.name}</h2><span className="customer-number" dir="ltr">{c.phone?<a href={`tel:+${c.phone}`}>+{c.phone}</a>:c.username?`@${c.username} · Phone number not shared`:'Phone number not shared'}</span><span className={`mode-label ${conversationAssistantEnabled(c,assistantAvailability)?'':'human'}`}>{conversationStateLabel(c,assistantAvailability)}</span>{c.is_complaint&&<span className="complaint-chip">Complaint</span>}{survey&&<span className={`survey-chip${survey.score!=null&&survey.score<=2?' low':''}`} title={survey.responded_at?`Rated ${formatTime(survey.responded_at)}`:`Survey sent ${formatTime(survey.created_at)}`}>{survey.score!=null?`Rated ${survey.score}/5 ${'★'.repeat(survey.score)}`:'Survey sent · No rating yet'}</span>}</div>
       <div className="conversation-controls">
         <button className="primary" disabled={disabled||c.attention_state==='in_progress'} onClick={()=>void action('reply')}>Reply personally</button>
         <button className="secondary" title="Keep the transcript but make the agent forget earlier messages" disabled={disabled} onClick={()=>void resetContext()}>Reset</button>
+        <button className="secondary" title={recentSurvey?'A survey was already sent in the last 24 hours':!windowOpen?'WhatsApp allows a survey only within 24 hours of the customer’s last message':'Send a 1–5 satisfaction survey to this customer'} disabled={disabled||recentSurvey||!windowOpen} onClick={()=>void sendSurvey()}>Survey</button>
         {flagged?<button className="secondary flagged" title="Remove the flag and complaint label. The assistant is not switched on or off." disabled={disabled} onClick={()=>void action('unflag')}>Remove flag</button>
           :<button className="secondary" title="Move this chat to Needs attention and pause the assistant" disabled={disabled} onClick={()=>void action('flag')}>Flag</button>}
         {/* An open ticket is closed into Resolved when the assistant takes over again, so its history is kept. */}
@@ -254,5 +270,5 @@ function MessageAudio({repository,message}:{repository:InboxRepository;message:I
 }
 function formatTime(value:string){return new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});}
 function deliveryLabel(status:string){return ({sending:'Sending',sent:'Sent',delivered:'Delivered',read:'Read',failed:'Failed',needs_review:'Delivery uncertain · check WhatsApp',queued:'Queued'} as Record<string,string>)[status]??status;}
-function eventLabel(type:string){return ({knowledge_gap:'Missing business information flagged',paused:'Assistant paused',resumed:'Returned to assistant',agent_context_reset:'Agent context reset',manual_reply:'Personal reply prepared',human_requested:'Customer requested a person',complaint:'Flagged as a complaint',flagged:'Marked for your attention',reply_personally:'Replying personally',resolved:'Marked resolved',complaint_removed:'Complaint label removed',unflagged:'Flag removed',customer_follow_up:'Reopened after a customer message'} as Record<string,string>)[type]??'Conversation updated';}
+function eventLabel(type:string){return ({knowledge_gap:'Missing business information flagged',paused:'Assistant paused',resumed:'Returned to assistant',agent_context_reset:'Agent context reset',manual_reply:'Personal reply prepared',human_requested:'Customer requested a person',complaint:'Flagged as a complaint',flagged:'Marked for your attention',reply_personally:'Replying personally',resolved:'Marked resolved',complaint_removed:'Complaint label removed',unflagged:'Flag removed',survey_sent:'Satisfaction survey sent',survey_answered:'Customer answered the survey',customer_follow_up:'Reopened after a customer message'} as Record<string,string>)[type]??'Conversation updated';}
 

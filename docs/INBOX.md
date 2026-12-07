@@ -138,3 +138,15 @@ Voice notes are transcribed and answered like the same words typed. Replies stay
 - **Cost guard:** only eligible chats, at most 768 KB per note, at most one transcription per message.
 
 Migration: `20261205160000_voice_transcripts.sql`. Apply it before deploying.
+
+## Satisfaction survey (2026-12-07)
+
+**Survey** in the conversation header sends the customer a WhatsApp list message: a short thank-you, a "Rate your experience" button, and five options from ⭐⭐⭐⭐⭐ Excellent to ⭐ Poor. It is written in the language of the customer's latest message (Arabic when unclear).
+
+- **When it can be sent.** Only within 24 hours of the customer's last message (WhatsApp's rule for non-template messages), at most once per conversation per 24 hours, and never to a blacklisted customer. A send that failed can be retried; one whose outcome is unknown is marked for review and never repeated. The button is greyed out with the reason when a survey cannot be sent.
+- **Same guards as a staff reply.** `prepare_satisfaction_survey` checks tenant membership, the channel, both recipient allowlists and the request id before anything reaches Meta, then the normal manual-reply lifecycle settles it. Unlike Reply personally, it does not pause the assistant.
+- **The answer.** The customer's tap arrives through the signed webhook. `record_survey_response` stores the rating before the message itself, and only when the sender is the surveyed customer on the same channel. The first rating is kept; a webhook replay is idempotent and later taps are ignored.
+- **The assistant's reply.** When the assistant is on for the chat it sends a short thank-you that fits the score, without calling the AI model. An unknown or repeated tap gets no reply.
+- **Low ratings.** A rating of 1 or 2 flags the conversation as **Low satisfaction rating** in Needs attention. The assistant stays on, and an existing issue is never overwritten.
+- **In the inbox.** The header shows "Rated 4/5 ★★★★" or "Survey sent · No rating yet"; the survey and the tapped option appear in the transcript, and Conversation activity logs both.
+- Migration: `20261207120000_satisfaction_surveys.sql`.

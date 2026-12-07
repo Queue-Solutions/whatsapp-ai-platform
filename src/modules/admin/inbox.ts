@@ -6,7 +6,7 @@ export type AttentionAction = 'reply' | 'pause' | 'resolve' | 'resume' | 'flag' 
 export type Conversation = {id:string;automation_mode:'auto'|'human';status:string;last_inbound_at:string;updated_at:string;customer_id:string;name:string;phone:string|null;username:string|null;
   attention_state:'none'|'waiting'|'in_progress'|'resolved';attention_reason:string|null;attention_summary:string;attention_since:string|null;resolved_at:string|null;is_complaint:boolean;attention_message_id:string|null;followup_state:'none'|'collecting'|'ready'|'declined';followup_name:string|null;followup_phone:string|null;followup_purpose?:string;followup_role?:string|null;blocked?:boolean};
 export type InboxCounts = Record<InboxFilter,number>;
-export const attentionReason = (reason:string|null,summary?:string) => summary===AI_RECOVERY_SUMMARY?'Assistant reply needs review':({career_application:'Job enquiry',moderation_review:'Content check needs review',human_requested:'Requested a person',complaint:'Complaint',manual:'Flagged by you',customer_follow_up:'Customer followed up',knowledge_gap:'Missing business information'}[reason??'']??'Personal attention');
+export const attentionReason = (reason:string|null,summary?:string) => summary===AI_RECOVERY_SUMMARY?'Assistant reply needs review':({career_application:'Job enquiry',moderation_review:'Content check needs review',human_requested:'Requested a person',complaint:'Complaint',manual:'Flagged by you',low_rating:'Low satisfaction rating',customer_follow_up:'Customer followed up',knowledge_gap:'Missing business information'}[reason??'']??'Personal attention');
 type ConversationAssistantState = Pick<Conversation,'attention_state'|'automation_mode'|'blocked'> & Partial<Pick<Conversation,'id'>>;
 export function conversationAssistantEnabled(c:ConversationAssistantState,availability?:AssistantAvailability|null) {
   if(c.blocked||c.automation_mode!=='auto')return false;
@@ -150,7 +150,24 @@ export class InboxRepository {
     if(!response.ok)throw new Error(typeof result.error==='string'?result.error:'Could not send. Refresh to check the reply status.');
     return result.state as 'sent'|'sending'|'failed'|'needs_review';
   }
+  /** Send the 1-5 satisfaction survey. The request id makes a retry safe. */
+  async sendSurvey(conversationId:string,requestId:string){
+    const {data,error}=await this.db.auth.getSession();if(error||!data.session)throw new Error('Please sign in again.');
+    const response=await fetch('/api/dashboard/survey',{method:'POST',headers:{Authorization:`Bearer ${data.session.access_token}`,'Content-Type':'application/json'},
+      body:JSON.stringify({conversationId,requestId}),signal:AbortSignal.timeout(25000)});
+    const result=await response.json();
+    if(!response.ok)throw new Error(typeof result.error==='string'?result.error:'Could not send the survey. Refresh to check its status.');
+    return result.state as 'sent'|'sending'|'failed'|'needs_review';
+  }
+  /** The latest survey in this conversation, if any. */
+  async latestSurvey(tenant:string,conversation:string):Promise<Survey|null>{
+    const {data,error}=await this.db.from('satisfaction_surveys').select('id,score,created_at,responded_at').eq('tenant_id',tenant).eq('conversation_id',conversation)
+      .order('created_at',{ascending:false}).limit(1).maybeSingle();
+    if(error)throw new Error('Could not load the survey.');
+    return data as Survey|null;
+  }
 }
+export type Survey={id:string;score:number|null;created_at:string;responded_at:string|null};
 
 /** Western digits of an Egyptian mobile in the stored 20XXXXXXXXXX form, or '' if not recognisable. */
 export function egyptMobileDigits(value:string):string{
