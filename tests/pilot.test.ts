@@ -377,6 +377,50 @@ describe('durable pilot guards',()=>{
   await db.query("select public.finish_manual_reply('b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2','needs_review',null,'network_outcome_unknown')");
   await expect(send('c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3')).rejects.toThrow('Survey already sent');
  });
+ it('queues one Microsoft List row when a follow-up is ready, only when enabled, and settles it under a lease',async()=>{
+  await authorize();const c=await selectedTurn();
+  const ready=async(name='Synthetic Customer',purpose='personal',reason='human_requested')=>db.query(`update public.conversations set followup_state='ready',followup_purpose=$2,
+    followup_role=case when $2='career' then 'Synthetic role' end,followup_name=$3,followup_phone='201000000009',attention_state='waiting',attention_reason=$4,
+    attention_summary='Synthetic summary',attention_since=coalesce(attention_since,now()) where id=$1`,[c.id,purpose,name,reason]);
+  const reset=()=>db.query("update public.conversations set followup_state='none',followup_name=null,followup_phone=null,followup_role=null,followup_purpose='personal' where id=$1",[c.id]);
+  const queued=()=>rows<{kind:string;customer_name:string;mobile:string;details:string;state:string}>('select kind,customer_name,mobile,details,state from public.list_exports order by created_at');
+  await ready();expect(await queued()).toEqual([]);// Off until enabled for the tenant.
+  await reset();await db.query('insert into public.list_export_settings(tenant_id,enabled) values($1,true)',[tenant]);
+  await ready();await db.query("update public.conversations set followup_name='Synthetic Customer' where id=$1",[c.id]);await ready();
+  expect(await queued()).toEqual([{kind:'callback',customer_name:'Synthetic Customer',mobile:'201000000009',details:'Synthetic summary',state:'pending'}]);
+  // A new request in the same chat is a new row; the same request is never queued twice.
+  await reset();await db.query("update public.conversations set attention_since=now()+interval '1 minute' where id=$1",[c.id]);
+  await ready('Synthetic Applicant','career','career_application');
+  expect((await queued()).map(row=>[row.kind,row.details])).toEqual([['callback','Synthetic summary'],['job_application','Synthetic summary · Role: Synthetic role']]);
+  const claim=async(t=tenant)=>(await rows<{id:string;lease_token:string;attempts:number}>('select * from public.claim_list_export($1)',[t]))[0];
+  const finish=(id:string,lease:string,state:string,item:string|null=null,code:string|null=null)=>db.query('select public.finish_list_export($1,$2,$3,$4,$5)',[id,lease,state,item,code]);
+  expect(await claim(other)).toBeUndefined();// Another tenant never sees these rows.
+  const first=await claim();const second=await claim();expect(first.id).not.toBe(second.id);expect(await claim()).toBeUndefined();
+  await expect(finish(first.id,'00000000-0000-4000-8000-000000000000','sent','1')).rejects.toThrow('Invalid export lease');
+  await expect(finish(first.id,first.lease_token,'sent',null)).rejects.toThrow('Invalid export result');
+  await finish(first.id,first.lease_token,'sent','17');
+  await expect(finish(first.id,first.lease_token,'sent','17')).rejects.toThrow('Invalid export lease');
+  // A failure that wrote nothing is retried later with backoff; it is not due yet.
+  await finish(second.id,second.lease_token,'retry',null,'graph_items_http_429');
+  expect(await rows('select state,error_code,next_attempt_at>now() as later from public.list_exports where id=$1',[second.id])).toEqual([{state:'pending',error_code:'graph_items_http_429',later:true}]);
+  expect(await claim()).toBeUndefined();
+  await db.query('update public.list_exports set next_attempt_at=now() where id=$1',[second.id]);
+  const again=await claim();expect(again).toMatchObject({id:second.id,attempts:2});
+  // A lease that runs out mid-send may have written the row: keep it for review, never resend.
+  await db.query("update public.list_exports set leased_until=now()-interval '1 second' where id=$1",[second.id]);
+  expect(await claim()).toBeUndefined();
+  expect(await rows('select state,error_code from public.list_exports where id=$1',[second.id])).toEqual([{state:'needs_review',error_code:'export_lease_expired'}]);
+  await expect(finish(again.id,again.lease_token,'sent','18')).rejects.toThrow('Invalid export lease');
+  // Retries end as failed after eight attempts.
+  await db.query("update public.list_exports set state='pending',attempts=7,next_attempt_at=now(),completed_at=null,error_code=null where id=$1",[second.id]);
+  const last=await claim();await finish(last.id,last.lease_token,'retry',null,'graph_items_http_403');
+  expect(await rows('select state from public.list_exports where id=$1',[second.id])).toEqual([{state:'failed'}]);
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);await db.exec('set role authenticated');
+  await expect(db.exec('select * from public.list_exports')).rejects.toThrow(/permission denied/);
+  await expect(db.exec('select * from public.list_export_settings')).rejects.toThrow(/permission denied/);
+  await expect(db.query('select * from public.claim_list_export($1)',[tenant])).rejects.toThrow(/permission denied/);
+  await db.exec('reset role');
+ });
  it('protects service-only controls and manual sends with tenant membership and both allowlists',async()=>{
   await authorize();const c=await selectedTurn();await db.query("update public.conversations set automation_mode='human' where id=$1",[c.id]);
   const request='dddddddd-dddd-4ddd-8ddd-dddddddddddd';

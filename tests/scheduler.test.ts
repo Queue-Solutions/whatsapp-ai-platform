@@ -72,7 +72,8 @@ describe('Supabase recovery scheduling',()=>{
 describe('separate pilot recovery schedule',()=>{
   async function pilotConfig(){
     await db.exec(`alter table public.whatsapp_channels add column enabled boolean default false,add column assistant_scope text default 'off';
-      create table public.whatsapp_pilot_authorizations(channel_id text,tenant_id uuid,approved_at timestamptz,sending_enabled boolean default false);`);
+      create table public.whatsapp_pilot_authorizations(channel_id text,tenant_id uuid,approved_at timestamptz,sending_enabled boolean default false);
+      create table public.list_exports(state text,next_attempt_at timestamptz,leased_until timestamptz);`);
     await db.query('insert into vault.decrypted_secrets values($1,$2),($3,$4)',[
       'queue_pilot_worker_url','https://example-pilot.vercel.app/api/internal/process-messages?channel=pilot',
       'queue_pilot_worker_secret','synthetic-pilot-worker-secret-1234567890']);
@@ -95,5 +96,17 @@ describe('separate pilot recovery schedule',()=>{
     await tickPilot();expect((await db.query('select * from net.requests')).rows).toHaveLength(0);
     await db.exec("update message_jobs set state='sending',leased_until=now()-interval '1 minute';update whatsapp_channels set enabled=false");
     await tickPilot();expect((await db.query('select * from net.requests')).rows).toHaveLength(1);
+  });
+  it('wakes for Microsoft List rows that are due or whose lease ran out, and stays idle otherwise',async()=>{
+    await pilotConfig();await db.exec(pilotSetup);
+    const tickPilot=async()=>{await db.exec((await db.query<{command:string}>("select command from cron.job where jobname='queue-pilot-message-recovery'")).rows[0].command);};
+    const requests=async()=>(await db.query('select * from net.requests')).rows.length;
+    await db.exec(`insert into list_exports values('pending',now()+interval '5 minutes',null),('sending',now(),now()+interval '1 minute'),
+      ('sent',now(),null),('failed',now(),null),('needs_review',now(),null)`);
+    await tickPilot();expect(await requests()).toBe(0);
+    await db.exec("update list_exports set next_attempt_at=now()-interval '1 second' where state='pending'");
+    await tickPilot();expect(await requests()).toBe(1);
+    await db.exec("delete from list_exports where state='pending';update list_exports set leased_until=now()-interval '1 second' where state='sending'");
+    await tickPilot();expect(await requests()).toBe(2);
   });
 });

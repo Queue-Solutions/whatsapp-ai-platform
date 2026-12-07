@@ -30,6 +30,10 @@ select cron.schedule('queue-pilot-message-recovery','10 seconds',$job$
     where ch.mode='pilot' and p.approved_at is not null and
       ((p.sending_enabled and ch.enabled and ch.assistant_scope='selected' and j.state='pending') or
        (j.state in ('processing','sending') and j.leased_until<now()))
+  ) or exists(
+    -- Microsoft List rows that are due for a retry, or whose export lease ran out.
+    select 1 from public.list_exports e
+    where (e.state='pending' and e.next_attempt_at<=now()) or (e.state='sending' and e.leased_until<now())
   );
 $job$);
 commit;
