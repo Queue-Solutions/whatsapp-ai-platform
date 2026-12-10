@@ -36,7 +36,7 @@ export function socialReply(text:string,history:ReadonlyArray<{role:'user'|'assi
       : ar?`${salutation?`${salutation}، `:''}أهلًا وسهلًا بك في IRAM ✨`:salutation?`${salutation}, and welcome to IRAM ✨`:'Welcome to IRAM ✨';
     return {action:'clarify',reason:'social_greeting',sources:[],text:returning
       ? ar?`${welcome}\n\nكيف يمكنني مساعدتك اليوم؟`:`${welcome}\n\nHow may I help today?`
-      : ar?`${welcome}\n\nيسعدني مساعدتك في أي استفسار عن المجوهرات، ومنتجات BTC والسبائك، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nكيف يمكنني مساعدتك اليوم؟`:`${welcome}\n\nI’m here to help with jewelry, BTC and bullion, branches, maintenance, exchanges and returns.\n\nHow may I help today?`};
+      : ar?`${welcome}\n\nيسعدني مساعدتك في أي استفسار عن المجوهرات، ومنتجات BTC، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nكيف يمكنني مساعدتك اليوم؟`:`${welcome}\n\nI’m here to help with jewelry, BTC products, branches, maintenance, exchanges and returns.\n\nHow may I help today?`};
   }
   if (isThanks) return { action: 'clarify', reason: 'social_thanks', sources: [],
     text: ar ? 'على الرحب والسعة.\n\nيسعدني مساعدتك في أي استفسار آخر يخص IRAM.' : 'You’re welcome.\n\nI’ll be pleased to assist with any other IRAM enquiry.' };

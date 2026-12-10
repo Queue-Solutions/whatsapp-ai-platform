@@ -17,6 +17,8 @@ export interface AgentDecision {
   followUp?: import('./follow-up').FollowUpDetails;
   /** AI-validated customer name copied from the current message. */
   contactName?: string;
+  /** Opening line for a new follow-up, in place of the general one (for example naming the branch that will call). */
+  followUpIntro?: string;
   /** The customer reports that an earlier promised personal follow-up did not happen. */
   repeatFollowup?: boolean;
   usage?: { model: string; inputTokens: number; outputTokens: number; costNano: number };

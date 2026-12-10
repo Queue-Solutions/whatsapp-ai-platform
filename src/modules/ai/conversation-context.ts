@@ -39,7 +39,7 @@ export function resolveContinuation(context:MessageContext):MessageContext {
   const previous=[...(context.history??[])].reverse().find(m=>m.role==='assistant')?.content??'';
   if(productPrompt(previous)&&isProductDifferenceFollowUp(context)){
     const ar=customerLanguage(context)==='ar';
-    return {...context,text:ar?'ما الفرق بين المجوهرات ومنتجات BTC والسبائك؟':'What is the difference between jewelry and BTC / bullion products?'};
+    return {...context,text:ar?'ما الفرق بين المجوهرات ومنتجات BTC؟':'What is the difference between jewelry and BTC products?'};
   }
   const product=productPrompt(previous)?bareProductChoice(context.text??''):null;
   if(product){

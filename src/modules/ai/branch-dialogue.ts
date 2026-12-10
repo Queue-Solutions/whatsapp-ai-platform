@@ -4,8 +4,18 @@ import {branchScope,normalizeIntent,matchingBranches,locationWords} from './bran
 import {customerLanguage} from './language';
 import {branchArea,branchName,branchTitle,plainNames} from './branch-names';
 
-export const bullionPattern=/\bbtc\b|\bbullion\b|\bgold (?:bars?|coins?)\b|سبائك|سبيكه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
-const jewelryPattern=/\bjewel(?:ry|lery)\b|مجوهرات|مشغولات|الماس|دبل|خواتم/;
+/**
+ * IRAM's two product lines. BTC is only gold bars (سبائك) and gold coins (جنيه
+ * ذهب، نص جنيه، ربع جنيه). Every other piece is jewelry: engagement sets,
+ * wedding bands, rings, chains, bracelets, earrings, tennis pieces, necklaces,
+ * pendants, charms and so on. Patterns run on normalizeIntent text.
+ */
+export const bullionPattern=/\bbtc\b|\bbullion\b|\bingots?\b|\bgold (?:bars?|coins?|pounds?)\b|سبائك|سبيكه|(?:نص|نصف|ربع)\s*(?:ال)?جنيه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
+const jewelryPattern=new RegExp([
+  String.raw`\bjewel(?:ry|lery|s)?\b|\b(?:rings?(?! (?:me|back|us))|wedding bands?|engagement|solitaires?|necklaces?|chains?|bracelets?|bangles?|earrings?|studs|hoops|pendants?|charms?|anklets?|brooch(?:es)?|tennis|diamonds?)\b`,
+  // Arabic words, with an optional article or conjunction in front.
+  String.raw`(?<![\p{L}])(?:و|ب|ف)?(?:ال|لل)?(?:مجوهرات|مشغولات|الماس|ماس|شبكه|شبكات|دبله|دبل|خاتم|خواتم|محبس|سلسله|سلاسل|انسيال|انسيالات|حلق|حلقان|اقراط|قرط|تونز|تونزات|تنس|كوليه|كوليهات|كليه|كليهات|اسوره|اساور|غويشه|غوايش|تعليقه|تعليقات|تعاليق|دلايه|دلايات|شارم|شارمز|خلخال|بروش|سوليتير)(?:ات|ين|ي|ه|ها|ك|تي|تك)?(?![\p{L}])`,
+].join('|'),'u');
 /** The product the customer's own words name, or null when they name none or both. */
 export function explicitProduct(text:string):'btc'|'jewelry'|null {
   const t=normalizeIntent(text),btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
@@ -25,7 +35,7 @@ export function productIntent(context:MessageContext):'btc'|'jewelry'|null {
   for(const message of [...(context.history??[])].reverse().filter(m=>m.role==='assistant')){
     const assistant=normalizeIntent(message.content);
     if(/فروع المجوهرات|\bjewelry branches\b/.test(assistant))return 'jewelry';
-    if(/(?:الفروع المتاحه لخدمه btc|فروع خدمه btc|خدمه btc والسبائك متاحه في الفروع|\bbtc \/ bullion (?:service )?branches\b|\bbranches offering btc \/ bullion\b|\bbranches\b.{0,40}\bbtc \/ bullion service\b|\bbtc \/ bullion service\b.{0,40}\bbranches\b)/.test(assistant))return 'btc';
+    if(/(?:الفروع المتاحه لمنتجات btc|فروع منتجات btc|خدمه منتجات btc متاحه في الفروع|\bbranches offering btc products\b|\bbtc branches\b|\bbranches with btc service\b|الفروع المتاحه لخدمه btc|فروع خدمه btc|خدمه btc والسبائك متاحه في الفروع|\bbtc \/ bullion (?:service )?branches\b|\bbranches offering btc \/ bullion\b|\bbranches\b.{0,40}\bbtc \/ bullion service\b|\bbtc \/ bullion service\b.{0,40}\bbranches\b)/.test(assistant))return 'btc';
   }
   return null;
 }
@@ -132,8 +142,8 @@ export function contextualBranchRecords(context:MessageContext,sources:Knowledge
 }
 export function productQuestion(context:MessageContext):AgentDecision {
   return {action:'clarify',reason:'branch_product_clarification',sources:[],text:customerLanguage(context)==='ar'
-    ?'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC والسبائك؟'
-    :'To show you the right branches, are you looking for jewelry or BTC / bullion products?'};
+    ?'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC؟'
+    :'To show you the right branches, are you looking for jewelry or BTC products?'};
 }
 export function isLocationRequest(context:MessageContext,sources:KnowledgeSource[]){
   let t=normalizeIntent(context.text??'');
@@ -191,7 +201,7 @@ export function renderBranchAnswer(context:MessageContext,decision:AgentDecision
   }
   if(scope==='directory'&&productIntent(context)==='btc'){
     const footer=ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع.':'Type the branch number or name to receive its full address and location link.';
-    const intro=ar?'دي الفروع المتاحة لخدمة BTC والسبائك:':'Here are the branches offering BTC / bullion services:';
+    const intro=ar?'دي الفروع المتاحة لمنتجات BTC:':'Here are the branches offering BTC products:';
     const body=decision.text.startsWith(intro)?decision.text:`${intro}\n\n${decision.text}`;
     return {...decision,text:body.endsWith(footer)?body:`${body}\n\n${footer}`};
   }

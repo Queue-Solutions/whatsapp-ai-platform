@@ -4,7 +4,7 @@ import {explicitProduct} from '../src/modules/ai/branch-dialogue';
 import type {KnowledgeSource} from '../src/modules/ai/contracts';
 import type {MessageContext} from '../src/modules/messaging/types';
 
-// Synthetic catalog: two jewelry-only branches and two with BTC / bullion service.
+// Synthetic catalog: two jewelry-only branches and two with BTC service.
 let order=0;
 const branch=(id:string,value:Record<string,unknown>):KnowledgeSource=>({id,label:id,kind:'fact',updatedAt:'2026-12-06',branchOrder:order++,content:JSON.stringify({category:'branch',value:{
   address:`${id} Test Road`,hours:'Daily from 11:00 AM to 10:00 PM',mapsUrl:`https://maps.google.com/?q=${id}`,btcEnabled:false,maintenanceEnabled:false,...value}})});
@@ -56,7 +56,7 @@ describe('a product the customer names is never asked about again',()=>{
   });
   it('still follows the conversation when the customer names no product',async()=>{
     const {strategy:s}=strategy('btc','ar','فروع BTC');
-    const result=await s.reply({...base,text:'طب فين الفروع؟',history:[{role:'user',content:'عندكم سبائك؟'},{role:'assistant',content:'أيوه، عندنا خدمة BTC والسبائك.'}]});
+    const result=await s.reply({...base,text:'طب فين الفروع؟',history:[{role:'user',content:'عندكم سبائك؟'},{role:'assistant',content:'أيوه، عندنا خدمة منتجات BTC.'}]});
     expect(listed(result.text)).toMatch(/جاما[\s\S]*دلتا/);expect(listed(result.text)).not.toMatch(/ألفا|بيتا/);
   });
   it('reads the product from the customer’s own words only when they name exactly one',()=>{

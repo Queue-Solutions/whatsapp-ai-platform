@@ -38,8 +38,8 @@ export function branchServicesReply(context:MessageContext,sources:KnowledgeSour
   const available=ar?['المجوهرات']:['jewelry'];
   const unavailable:string[]=[];
   if(mentioned.btc||contextualBoth||includeAll){
-    if(value.btcEnabled===true)available.push(ar?'خدمة BTC والسبائك':'BTC / bullion service');
-    else unavailable.push(ar?'خدمة BTC والسبائك':'BTC / bullion service');
+    if(value.btcEnabled===true)available.push(ar?'خدمة منتجات BTC':'BTC service');
+    else unavailable.push(ar?'خدمة منتجات BTC':'BTC service');
   }
   if(includeAll){
     if(value.maintenanceEnabled===true)available.push(ar?'خدمة الصيانة':'maintenance service');

@@ -52,7 +52,7 @@ describe('conversation language stays with the customer',()=>{
   });
   it('answers an Arabic number pick from an Arabic BTC list in Arabic with BTC details',async()=>{
     const {strategy:s,complete}=strategy();
-    const directory='أكيد، خدمة BTC والسبائك متاحة في الفروع دي:\n\n1. IRAM Nox — New Cairo\n2. TJH Mivida — New Cairo\n3. IRAM Korba — Heliopolis\n4. TJH City stars — Nasr City';
+    const directory='أكيد، خدمة منتجات BTC متاحة في الفروع دي:\n\n1. IRAM Nox — New Cairo\n2. TJH Mivida — New Cairo\n3. IRAM Korba — Heliopolis\n4. TJH City stars — Nasr City';
     const result=await s.reply({...base,text:'٣',history:[{role:'user',content:'عاوز اشتري سبيكة'},{role:'assistant',content:directory}]});
     expect(result.text).toContain('IRAM Korba');expect(result.text).toContain('رقم خدمة BTC');expect(result.text).not.toMatch(/Here are|BTC phone/);
     expect(complete).not.toHaveBeenCalled();
@@ -84,7 +84,7 @@ describe('maintenance answers come from the branch switches',()=>{
   it('treats "which branches?" after a maintenance question as maintenance branches even after older BTC talk',async()=>{
     const {strategy:s}=strategy(intent({intent:'branch',branchMode:'directory',branchDetail:'general',normalizedQuery:'الفروع'}));
     const result=await s.reply({...base,text:'اية الفروع',history:[
-      {role:'user',content:'عاوز اشتري سبيكة'},{role:'assistant',content:'أكيد، خدمة BTC والسبائك متاحة في الفروع دي:\n\n1. IRAM Nox — New Cairo\n2. TJH Mivida — New Cairo'},
+      {role:'user',content:'عاوز اشتري سبيكة'},{role:'assistant',content:'أكيد، خدمة منتجات BTC متاحة في الفروع دي:\n\n1. IRAM Nox — New Cairo\n2. TJH Mivida — New Cairo'},
       {role:'user',content:'طيب الصيانة'},{role:'assistant',content:'فروع الصيانة ومواعيد العمل:\n\n1. IRAM ZIA — New Cairo\n2. IRAM Nox — New Cairo'},
     ]});
     expect(result.text).toContain('فروع الصيانة ومواعيد العمل');expect(result.text).not.toContain('TJH Mivida');
@@ -101,11 +101,11 @@ describe('explicit locations win over stale context',()=>{
   it('answers a Hurghada question after BTC talk with the Hurghada branches, not an earlier selected branch',async()=>{
     const {strategy:s}=strategy(intent({intent:'branch',branchMode:'directory',branchDetail:'general',branchLabels:['K8','K10','K11'],normalizedQuery:'فيه فروع في الغردقة؟'}));
     const result=await s.reply({...base,text:'في فرع في الغردقة',history:[
-      {role:'user',content:'طيب عاوز اشتري سبيكة'},{role:'assistant',content:'أكيد، خدمة BTC والسبائك متاحة في الفروع دي:\n\n1. IRAM Nox — New Cairo\n2. TJH Mivida — New Cairo\n3. IRAM Korba — Heliopolis'},
+      {role:'user',content:'طيب عاوز اشتري سبيكة'},{role:'assistant',content:'أكيد، خدمة منتجات BTC متاحة في الفروع دي:\n\n1. IRAM Nox — New Cairo\n2. TJH Mivida — New Cairo\n3. IRAM Korba — Heliopolis'},
       {role:'user',content:'٣'},{role:'assistant',content:'دي تفاصيل IRAM Korba:\n\nIRAM Korba — Heliopolis\n\nIRAM Korba Test Address'},
     ]});
     for(const name of ['TJH El Kawthar','TJH Kempinski Hotel','TJH Senzo Mall'])expect(result.text).toContain(name);
-    expect(result.text).not.toContain('IRAM Korba');expect(result.text).toContain('خدمة BTC والسبائك غير متاحة');expect(result.text).toMatch(/^فروعنا في Hurghada:/);
+    expect(result.text).not.toContain('IRAM Korba');expect(result.text).toContain('خدمة منتجات BTC غير متاحة');expect(result.text).toMatch(/^فروعنا في Hurghada:/);
   });
   it('keeps a Tagamo3 directory to the New Cairo records even when the classifier proposes all Greater Cairo branches',async()=>{
     const {strategy:s}=strategy(intent({intent:'branch',product:'jewelry',branchMode:'directory',branchDetail:'general',

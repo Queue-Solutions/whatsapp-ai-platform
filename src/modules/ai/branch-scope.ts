@@ -153,5 +153,5 @@ export function scopeClarification(context:MessageContext):AgentDecision {
   const ar=customerLanguage(context)==='ar',branchRelated=branchScope(context)==='detail';
   return {action:'clarify',reason:'reply_scope_clarification',sources:[],text:branchRelated
     ? ar?'تقصد أي فرع؟ اكتب اسم الفرع أو المنطقة وسأساعدك مباشرة.':'Which branch do you mean? Share its name or area and I’ll help directly.'
-    : ar?'يسعدني مساعدتك. هل استفسارك عن المجوهرات، أو منتجات BTC والسبائك، أو الفروع، أو خدمة أخرى من IRAM؟':'I’ll be happy to help. Is your enquiry about jewelry, BTC / bullion, branches, or another IRAM service?'};
+    : ar?'يسعدني مساعدتك. هل استفسارك عن المجوهرات، أو منتجات BTC، أو الفروع، أو خدمة أخرى من IRAM؟':'I’ll be happy to help. Is your enquiry about jewelry, BTC, branches, or another IRAM service?'};
 }

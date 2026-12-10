@@ -24,12 +24,12 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
   expect(decision.text).not.toMatch(/ZIA|Kawthar|Fictional|https:|09999999999|0120000000/);
   expect(decision.text).toContain('12:00 PM to 8:30 PM');expect(decision.text).toContain('Friday from 2:00 PM to 8:30 PM');
   expect(decision.text.match(/Reply with a branch/g)).toHaveLength(1);expect(decision.text.match(/BTC service hours:/g)).toHaveLength(1);
-  expect(decision.text).toMatch(/^Sure — here are our branches with BTC \/ bullion service:/);
+  expect(decision.text).toMatch(/^Sure — here are our branches with BTC service:/);
  expect(f.complete).not.toHaveBeenCalled();expect(f.reserve).not.toHaveBeenCalled();expect(f.load).toHaveBeenCalledWith('trusted-tenant');
  });
  it('confirms the customer’s gold-coin request before showing only approved BTC branches',async()=>{
   const f=fixture();const decision=await f.strategy.reply({...base,text:'What branches sell gold coins?',history:[]});
-  expect(decision.text).toMatch(/^Yes, IRAM offers gold coins through its BTC \/ bullion service at these branches:/);
+  expect(decision.text).toMatch(/^Yes, IRAM offers gold coins through its BTC service at these branches:/);
   expect(numberedLines(decision.text)).toHaveLength(8);
   expect(f.complete).not.toHaveBeenCalled();expect(f.reserve).not.toHaveBeenCalled();
  });
@@ -38,7 +38,7 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
     {role:'user',content:'What are the working hours for IRAM Arkan?'},
     {role:'assistant',content:'Opening hours for IRAM Arkan: Saturday to Thursday 11:00 AM to 10:00 PM.'},
   ]});
-  expect(decision.text).toMatch(/^Yes — BTC \/ bullion service is available at IRAM Arkan\./);
+  expect(decision.text).toMatch(/^Yes — BTC service is available at IRAM Arkan\./);
   expect(decision.text).toContain('6 Fictional Street');expect(decision.text).toContain(phones[5]);
   expect(decision.text).toContain('ask me for the full list');expect(numberedLines(decision.text)).toHaveLength(0);
   for(const phone of phones.filter(phone=>phone!==phones[5]))expect(decision.text).not.toContain(phone);
@@ -94,7 +94,7 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
   expect(decision.text).not.toMatch(/2 Fictional Street|fixture1/);expect(f.complete).not.toHaveBeenCalled();
  });
  it.each(['Both','Send both locations','ممكن اللوكيشن بتاعهم هما الاتنين'])('returns every previously offered branch location for a plural follow-up: %s',async text=>{
-  const f=fixture();const directory=`Branches offering BTC / bullion services:\n\n• ${names[2]} — ${cities[2]}\n• ${names[3]} — ${cities[3]}`;
+  const f=fixture();const directory=`Branches offering BTC products:\n\n• ${names[2]} — ${cities[2]}\n• ${names[3]} — ${cities[3]}`;
   const decision=await f.strategy.reply({...base,text,history:[{role:'user',content:'BTC branches in New Cairo'},{role:'assistant',content:directory}]});
   for(const index of [2,3]){
    expect(decision.text).toContain(`${index+1} Fictional Street`);expect(decision.text).toContain(`fixture${index}`);expect(decision.text).toContain(phones[index]);
@@ -117,7 +117,7 @@ describe('BTC FAQ is the branch eligibility authority',()=>{
     normalizedQuery:'كل فروع BTC',analyticsTopic:'فروع BTC',summary:'',risk:'none' as const},input:100,output:20}));
   const complete=vi.fn(),usage={reserve:vi.fn(async()=>({status:'new' as const,id:'reservation'})),finish:vi.fn()};
   const decision=await new GroundedStrategy(async()=>[makeFaq(),...records],usage,{complete,classifyIntent}).reply({...base,text:'ايه منهم في التجمع؟',
-    history:[{role:'user',content:'عندكم جنيهات دهب؟'},{role:'assistant',content:'الفروع المتاحة لخدمة BTC والسبائك: IRAM Nox, TJH Mivida'}]});
+    history:[{role:'user',content:'عندكم جنيهات دهب؟'},{role:'assistant',content:'الفروع المتاحة لمنتجات BTC: IRAM Nox, TJH Mivida'}]});
   expect(numberedLines(decision.text).map(plain)).toEqual([`1. ${names[2]} - ${cities[2]}`,`2. ${names[3]} - ${cities[3]}`]);
   expect(decision.text).not.toMatch(/Korba|City stars|Maadi|Arkan|Alex|Mansoura/);expect(complete).not.toHaveBeenCalled();
  });

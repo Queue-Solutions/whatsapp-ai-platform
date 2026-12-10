@@ -377,6 +377,28 @@ describe('durable pilot guards',()=>{
   await db.query("select public.finish_manual_reply('b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2','needs_review',null,'network_outcome_unknown')");
   await expect(send('c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3')).rejects.toThrow('Survey already sent');
  });
+ it('waits for a quick burst before answering, ignores reactions, and drops a reply when the customer wrote again',async()=>{
+  await authorize(true,[phone]);await selectedTurn('burst-first');
+  const claimSettled=async(ms:number)=>(await rows<{id:string;lease_token:string;inbound_message_id:string}>("select * from public.claim_message_job('9100',$1)",[ms]))[0];
+  const supersede=async(job:{id:string;lease_token:string})=>(await rows<{v:boolean}>('select public.supersede_message_job($1,$2) as v',[job.id,job.lease_token]))[0].v;
+  // A message that has just arrived waits for the settle time; without one it is claimed at once.
+  expect(await claimSettled(3000)).toBeUndefined();
+  await db.exec("update public.messages set created_at=created_at-interval '5 seconds'");
+  const job=await claimSettled(3000);expect(job).toBeDefined();
+  // A reaction while the reply is written is not a new question.
+  await rows("select public.ingest_moderated_message('9100','burst-reaction',$1,null,now(),'reaction','👍',null)",[phone]);
+  expect(await supersede(job)).toBe(false);
+  await expect(supersede({...job,lease_token:'00000000-0000-4000-8000-000000000000'})).rejects.toThrow('Invalid job lease');
+  // A new text means this reply is dropped and the newer message answered instead.
+  await ingest('burst-second');
+  expect(await supersede(job)).toBe(true);
+  expect((await rows<{state:string;error_code:string}>('select state,error_code from public.message_jobs where id=$1',[job.id]))[0])
+    .toEqual({state:'skipped',error_code:'superseded_by_newer_inbound'});
+  await expect(supersede(job)).rejects.toThrow('Invalid job lease');
+  await db.exec("update public.messages set moderation_state='clear',created_at=created_at-interval '5 seconds'");
+  const next=await claimSettled(3000);
+  expect((await rows<{provider_message_id:string}>('select provider_message_id from public.messages where id=$1',[next.inbound_message_id]))[0].provider_message_id).toBe('burst-second');
+ });
  it('queues one Microsoft List row when a follow-up is ready, only when enabled, and settles it under a lease',async()=>{
   await authorize();const c=await selectedTurn();
   const ready=async(name='Synthetic Customer',purpose='personal',reason='human_requested')=>db.query(`update public.conversations set followup_state='ready',followup_purpose=$2,

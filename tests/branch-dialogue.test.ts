@@ -61,7 +61,7 @@ describe('product-aware branch navigation',()=>{
    branch('TJH El Kawthar','Hurghada','KAWTHAR'),branch('TJH Senzo Mall','Hurghada','SENZO'),branch('TJH Kempinski Hotel','Hurghada','KEMPINSKI'),
   ];
   const complete=vi.fn(),usage=ledger();
-  const decision=await new GroundedStrategy(async()=>allBranches,usage,{complete}).reply({...base,text:'مجوهرات',history:[{role:'assistant',content:'مهتم بالمجوهرات ولا منتجات BTC والسبائك؟'}]});
+  const decision=await new GroundedStrategy(async()=>allBranches,usage,{complete}).reply({...base,text:'مجوهرات',history:[{role:'assistant',content:'مهتم بالمجوهرات ولا منتجات BTC؟'}]});
   expect(decision.action).toBe('answer');expect(decision.sources).toHaveLength(12);
   for(const source of allBranches)expect(decision.text).toContain(branchDataName(source));
   expect((decision.text.match(/^\d+\. /gm)??[])).toHaveLength(12);
@@ -69,7 +69,7 @@ describe('product-aware branch navigation',()=>{
  });
  it('answers Arabic customers from the single English branch catalog',async()=>{
   const records=[branch('IRAM Korba','Heliopolis','KORBA'),branch('IRAM Nox','New Cairo','NOX')];
-  const decision=await new GroundedStrategy(async()=>records,ledger(),{complete:vi.fn()}).reply({...base,text:'المجوهرات',history:[{role:'assistant',content:'هل ترغب في المجوهرات أم منتجات BTC والسبائك؟'}]});
+  const decision=await new GroundedStrategy(async()=>records,ledger(),{complete:vi.fn()}).reply({...base,text:'المجوهرات',history:[{role:'assistant',content:'هل ترغب في المجوهرات أم منتجات BTC؟'}]});
   expect((decision.text.match(/^\d+\. /gm)??[])).toHaveLength(2);expect(decision.sources).toHaveLength(2);
   expect(decision.text).toContain('فروع المجوهرات');expect(decision.text).toContain('IRAM Korba');expect(decision.text).toContain('IRAM Nox');
  });
@@ -79,7 +79,7 @@ describe('product-aware branch navigation',()=>{
   const second={...branch('IRAM Second','Cairo','SECOND'),branchOrder:1};
   const unordered=[third,first,second];
   const strategy=new GroundedStrategy(async()=>unordered,ledger(),{complete:vi.fn()});
-  const directory=await strategy.reply({...base,text:'Jewelry',history:[{role:'assistant',content:'Are you looking for jewelry or BTC / bullion products?'}]});
+  const directory=await strategy.reply({...base,text:'Jewelry',history:[{role:'assistant',content:'Are you looking for jewelry or BTC products?'}]});
   expect(directory.text.split('\n').filter(line=>/^\d+\. /.test(line))).toEqual([
     '1. IRAM First — Cairo','2. IRAM Second — Cairo','3. IRAM Third — Cairo',
   ]);
@@ -205,7 +205,7 @@ describe('product-aware branch navigation',()=>{
  });
  it('treats “No diamonds” as a jewelry choice and never escalates the pending Korba branch request',async()=>{
   const korba=branch('IRAM Korba','Heliopolis','KORBA'),complete=vi.fn(),classifyIntent=vi.fn();
-  const context={...base,text:'No diamonds',history:[{role:'user' as const,content:'Korba'},{role:'assistant' as const,content:'Are you looking for jewelry or BTC / bullion products? I’ll use that to find the right branches and service hours.'}]};
+  const context={...base,text:'No diamonds',history:[{role:'user' as const,content:'Korba'},{role:'assistant' as const,content:'Are you looking for jewelry or BTC products? I’ll use that to find the right branches and service hours.'}]};
   const resolved=resolveContinuation(context);
   expect(resolved.text).toBe('jewelry');expect(isProductChoiceContinuation(resolved)).toBe(true);
   const decision=await new GroundedStrategy(async()=>[korba],ledger(),{complete,classifyIntent}).reply(context);
@@ -282,7 +282,7 @@ describe('approved links and source labels',()=>{
   expect(requestsApprovedLinks('Where is your jewelry branch?')).toBe(false);
  });
  it.each(['بين مجوهرات و BTC، ايه BTC ده؟','يعني ايه BTC؟'])('routes product explanations to approved knowledge, never links or the BTC directory: %s',async text=>{
-  const definition:KnowledgeSource={id:'definition',label:'D1',kind:'faq',updatedAt:'2026-10-11',content:JSON.stringify({question:'ما الفرق بين المجوهرات ومنتجات BTC والسبائك؟',answer:'منتجات BTC هي السبائك والعملات الذهبية، بينما المجوهرات هي قطع الزينة والحلي.'})};
+  const definition:KnowledgeSource={id:'definition',label:'D1',kind:'faq',updatedAt:'2026-10-11',content:JSON.stringify({question:'ما الفرق بين المجوهرات ومنتجات BTC؟',answer:'منتجات BTC هي السبائك والعملات الذهبية، بينما المجوهرات هي قطع الزينة والحلي.'})};
   const website:KnowledgeSource={id:'web2',label:'W2',kind:'faq',updatedAt:'2026-10-11',content:JSON.stringify({question:'روابطنا',answer:'https://example.test'})};
   const complete=vi.fn(async()=>({decision:{action:'answer' as const,text:'منتجات BTC هي السبائك والعملات الذهبية، بينما المجوهرات هي قطع الزينة والحلي.',sourceLabels:['D1']},input:80,output:30}));
   const classifyIntent=vi.fn();
@@ -292,7 +292,7 @@ describe('approved links and source labels',()=>{
   expect(decision.sources).toEqual([{id:'definition',kind:'faq',updatedAt:'2026-10-11'}]);expect(classifyIntent).not.toHaveBeenCalled();expect(complete).toHaveBeenCalledOnce();
  });
  it('expands a short “what is the difference?” follow-up into the two products for grounded retrieval',()=>{
-  const resolved=resolveContinuation({...base,text:'ايه الفرق؟',history:[{role:'assistant',content:'هل تبحث عن المجوهرات أم منتجات BTC والسبائك؟'}]});
+  const resolved=resolveContinuation({...base,text:'ايه الفرق؟',history:[{role:'assistant',content:'هل تبحث عن المجوهرات أم منتجات BTC؟'}]});
   expect(resolved.text).toContain('المجوهرات');expect(resolved.text).toContain('BTC');expect(branchScope(resolved,branches)).toBe('none');
  });
  it('does not mistake punctuation or Markdown around approved URLs for an invented link',async()=>{

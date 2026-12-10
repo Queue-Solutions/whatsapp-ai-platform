@@ -52,7 +52,7 @@ function followUpReasonReply(context:MessageContext,current:FollowUpContext):Age
       :ar?'لأنك طلبت التحدث مع شخص من فريق IRAM، بدأنا طلب المتابعة الشخصية.':'Because you asked to speak with a person from the IRAM team, a personal follow-up was started.';
   return {...pending,text:`${explanation}\n\n${question}`};
 }
-function reply(context:MessageContext,reason:string,summary:string,details:FollowUpDetails,repeatFollowup=false,includeIntro=true):AgentDecision {
+function reply(context:MessageContext,reason:string,summary:string,details:FollowUpDetails,repeatFollowup=false,includeIntro=true,customIntro?:string):AgentDecision {
   const ar=followUpArabic(context);
   let text:string;
   if(details.purpose==='career'&&!details.role&&details.state==='collecting')text=ar
@@ -71,7 +71,7 @@ function reply(context:MessageContext,reason:string,summary:string,details:Follo
     const intro=details.purpose==='career'?(ar?'يسعدنا اهتمامك بالانضمام إلى فريق IRAM.':'Thank you for your interest in joining IRAM.')
       :repeatFollowup
         ?ar?'نعتذر لأنك ما زلت في انتظار التواصل. طلبك قيد المتابعة، ونحتاج فقط إلى استكمال بيانات التواصل.':'I’m sorry you are still waiting. Your request is active, and we only need to complete your contact details.'
-        :ar?'سيتابع أحد ممثلي IRAM طلبك بصورة شخصية.':'An IRAM representative will assist you personally.';
+        :customIntro??(ar?'سيتابع أحد ممثلي IRAM طلبك بصورة شخصية.':'An IRAM representative will assist you personally.');
     const question=!details.name&&!details.phone
       ? ar?'يرجى إرسال اسمك ورقم الهاتف الأنسب للتواصل.':'Please share your name and preferred phone number.'
       : !details.name?ar?'يرجى إرسال اسمك لاستكمال طلب المتابعة.':'Please share your name to complete the follow-up request.'
@@ -95,7 +95,7 @@ export function beginFollowUp(context:MessageContext,decision:AgentDecision):Age
   const name=existing?.name??decision.contactName??null;
   const phone=existing?.phone??((name||labelledPhone.test(context.text??''))?contactPhone(context.text??''):null);
   return {...reply(context,decision.reason,decision.attentionSummary??'The customer needs personal help with this request.',
-    {state:name&&phone?'ready':'collecting',name,phone},decision.repeatFollowup,!existing||!!decision.repeatFollowup),usage:decision.usage};
+    {state:name&&phone?'ready':'collecting',name,phone},decision.repeatFollowup,!existing||!!decision.repeatFollowup||!!decision.followUpIntro,decision.followUpIntro),usage:decision.usage};
 }
 export function continueFollowUp(context:MessageContext,options?:{validatedName:string|null}):AgentDecision|null {
   const current=context.followUp;if(current?.state!=='collecting')return null;

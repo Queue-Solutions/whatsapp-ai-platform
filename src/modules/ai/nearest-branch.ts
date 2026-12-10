@@ -217,7 +217,7 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
     const inArea=candidates.filter(candidate=>matchedIds.has(candidate.source.id));
     const serviceSources=[...(btc?.sources??[]),...(repair?.sources??[])];
     const intro=product==='btc'
-      ?ar?`بالنسبة لمنطقة ${query}، فروع خدمة BTC والسبائك المسجلة فيها هي:`:`For ${query}, these are the registered BTC / bullion service branches:`
+      ?ar?`بالنسبة لمنطقة ${query}، فروع منتجات BTC المسجلة فيها هي:`:`For ${query}, these are the registered BTC branches:`
       :repair
         ?ar?`بالنسبة لمنطقة ${query}، فروع الصيانة والعناية الفنية المسجلة فيها هي:`:`For ${query}, these are the registered maintenance branches:`
         :ar?`بالنسبة لمنطقة ${query}، فروع المجوهرات المسجلة فيها هي:`:`For ${query}, these are the registered jewelry branches:`;
@@ -270,7 +270,7 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   const ranked=mapped.map(m=>({...m,distance:distanceKm(origin,m.position)})).sort((a,b)=>a.distance-b.distance||a.name.localeCompare(b.name));
   // Closest first: the list order is the answer to "which is nearest?".
   const nearest=ranked[0],shown=ranked.slice(0,3),complete=mapped.length===expected;
-  const serviceName=repair?(ar?'للصيانة':'maintenance'):product==='btc'?(ar?'لخدمة BTC والسبائك':'BTC / bullion'):ar?'للمجوهرات':'jewelry';
+  const serviceName=repair?(ar?'للصيانة':'maintenance'):product==='btc'?(ar?'لمنتجات BTC':'BTC'):ar?'للمجوهرات':'jewelry';
   const km=(value:number)=>value<1?(ar?'أقل من 1 كم':'less than 1 km'):`${value.toFixed(1)} ${ar?'كم':'km'}`;
   const intro=ar?`أقرب فرع ${serviceName} ${area?'لمنطقتك':'لموقعك'} هو ${branchName({...branchData(nearest.source),name:nearest.name},ar,nearest.name)}، على بعد ${approximate.has(nearest.source.id)||area?'حوالي ':''}${km(nearest.distance)}.\n\nدي أقرب الفروع${area?' من مركز المنطقة تقريبًا':''}:`
     :`The nearest ${serviceName} branch to ${area?'your area':'you'} is ${branchName({...branchData(nearest.source),name:nearest.name},ar,nearest.name)}, ${approximate.has(nearest.source.id)||area?'about ':''}${km(nearest.distance)} away.\n\nHere are the closest options${area?' from the approximate area centre':''}:`;

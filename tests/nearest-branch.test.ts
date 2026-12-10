@@ -116,7 +116,7 @@ describe('nearest branch conversation',()=>{
     const f=fixture();vi.mocked(f.locations.area).mockResolvedValue(null);
     const history:MessageContext['history']=[
       {role:'user',content:'ايه اقرب فرع ليا لو انا في مصر الجديدة؟'},
-      {role:'assistant',content:'هل ترغب في الاستفسار عن المجوهرات أم منتجات BTC والسبائك؟'},
+      {role:'assistant',content:'هل ترغب في الاستفسار عن المجوهرات أم منتجات BTC؟'},
       {role:'user',content:'مجوهرات'},
       {role:'assistant',content:'لم أتمكن من تحديد هذه المنطقة بشكل مؤكد. يرجى إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لمقارنة المسافات.'},
     ];
@@ -323,8 +323,8 @@ describe('nearest-branch requests keep their place across clarifications',()=>{
     ['عايز مجوهرات من اقرب فرع لو انا في المعادي','المعادي'],
   ])('a full request naming a product is never mistaken for a bare product choice: %s',async(text,place)=>{
     const f=fresh();
-    for(const menu of ['وصلتني رسالتك. يمكنني مساعدتك في المجوهرات، منتجات BTC والسبائك، الفروع، الصيانة. اكتب الخدمة التي تريدها.',
-      'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC والسبائك؟']){
+    for(const menu of ['وصلتني رسالتك. يمكنني مساعدتك في المجوهرات، منتجات BTC، الفروع، الصيانة. اكتب الخدمة التي تريدها.',
+      'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC؟']){
       const result=await f.strategy.reply({...base,text,requestKey:'full:'+text+menu.length,history:[{role:'user',content:'hello'},{role:'assistant',content:menu}]});
       expect(result.reason).toBe('approved_knowledge');expect(result.text).toMatch(/أقرب فرع|nearest jewelry branch/);
       expect(result.text).not.toMatch(/فروع المجوهرات عندنا|all our jewelry branches/);

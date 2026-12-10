@@ -15,7 +15,7 @@ Available branches:
 6️⃣ Hurghada
 You may drop off the product at any of our other branches for maintenance and collect it later from the same branch.`;
 const repair:KnowledgeSource={id:'repair',kind:'faq',label:'F7',updatedAt:'2026-09-21',content:JSON.stringify({question:'What technical care, maintenance, or repair services do you offer?',answer})};
-const context:MessageContext={tenantId:'tenant',conversationId:'conversation',requestKey:'message:repair',type:'text',text:'عايز اصلح سلسلة جبتها من عندكم',history:[{role:'assistant',content:'مهتم بالمجوهرات ولا منتجات BTC والسبائك؟'}]};
+const context:MessageContext={tenantId:'tenant',conversationId:'conversation',requestKey:'message:repair',type:'text',text:'عايز اصلح سلسلة جبتها من عندكم',history:[{role:'assistant',content:'مهتم بالمجوهرات ولا منتجات BTC؟'}]};
 const ledger=()=>({reserve:vi.fn(),finish:vi.fn()});
 
 describe('approved repair FAQ routing',()=>{

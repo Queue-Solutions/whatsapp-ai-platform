@@ -130,3 +130,38 @@ The customer's own words decide the product. When the latest message names exact
 ## Details the customer asks for (2026-12-06)
 
 When the customer asks for one detail of a branch (its hours, phone or location, in any wording such as "مواعيده ايه؟" or "what time does it open?"), their own words decide which detail the reply gives (`requestedDetail`). The classifier may label the question as a general branch question and rewrite it; the rewrite keeps the requested detail, so the hours are answered the first time instead of the location card being sent again.
+
+## Product lines and wording (2026-12-10)
+
+IRAM's rule: **BTC is only gold bars (سبائك) and gold coins** (جنيه ذهب، نص جنيه، ربع جنيه). Every other item is jewelry, including engagement sets (شبكات), wedding bands (دبل), rings, chains (سلاسل), bracelets (انسيال، أساور), earrings (حلقان), tennis pieces (تونزات), necklaces (كوليهات), pendants (تعليقة) and charms (شارمز).
+
+- `explicitProduct` recognises all of these, with Arabic articles, plurals and common suffixes. The classifier and the answer model get the same rule, so a customer who names any item is never asked "jewelry or BTC?". The question is asked only when a request names nothing and the answer depends on the product (for example "where are your branches?").
+- The product line is called **"BTC products" / "منتجات BTC"** (or "BTC gold bars" / "سبائك BTC"), never "bullion" or "BTC والسبائك".
+- The answer model (prompt `approved-knowledge-v24-gpt-5.4-mini`) may cite an approved source only when it answers the same topic as the question. It must not, for example, answer a shipping question with the appointments FAQ; without a matching source it reports a knowledge gap.
+
+## Price and product questions (2026-12-10)
+
+Prices change daily and stock differs by branch, so a **sales advisor at the customer's nearest branch** confirms both (`sales-enquiry.ts`).
+
+1. **The question.** A price question (detected in the customer's words, or `price_enquiry` from the classifier), or a question whether IRAM has a specific item (`product_enquiry`), gets one reply with three parts:
+   - why a branch confirms it;
+   - the official website from the approved sources (with "order online with delivery" only when an approved source mentions shipping or ordering);
+   - "which branch is closest to you?" with the numbered branch list.
+
+   Gold bar and coin prices list only BTC branches and leave out the website. A gold-coin availability question is answered from the BTC branches as before.
+2. **The pick.** The customer replies with a number, a branch name, or an area. An area with several branches gets a shorter list. A new question is answered normally.
+3. **The ticket.** Picking a branch opens a personal follow-up:
+   - The reply names the branch ("مستشار المبيعات في … هيتواصل معاك"), then collects the name and phone as usual.
+   - The ticket summary holds the customer's question and the branch, for example: `طلب سعر: «بكام الشبكة؟». الفرع المطلوب: ارم زيا - القاهرة الجديدة`.
+   - The summary is shown in the Inbox and copied to the Microsoft List.
+
+   A question that already names a branch opens the ticket at once. While another ticket is open, it is kept rather than replaced.
+
+## Tickets name the branch (2026-12-10)
+
+Every new ticket (callback request, complaint, unanswered question) adds the branch the customer is asking about to its summary (`withTicketBranch`). Unless the summary already names that branch, it uses one of these:
+
+- the number the customer just picked from a list;
+- the one branch named in their latest message or the last few turns.
+
+When several branches match, none is guessed. The classifier is also told to name the item and branch in its summary.

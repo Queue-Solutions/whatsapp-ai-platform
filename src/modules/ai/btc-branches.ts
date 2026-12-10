@@ -119,13 +119,13 @@ function directory(context:MessageContext,catalog:BtcCatalog,sources:KnowledgeSo
     return `${branchTitle(entryValue(entry,sources),ar,entry.name)}${serviceHours}`;
   }));
   const intro=unlisted?(unlistedPlace
-      ?ar?`خدمة BTC والسبائك غير متاحة حاليًا في فروعنا في ${unlistedPlace}. دي الفروع المتاحة فيها الخدمة:`:`BTC / bullion service is not currently available at our ${unlistedPlace} branches. These branches do offer it:`
-      :ar?'الفرع ده مش مدرج ضمن فروع BTC المؤكدة. دي الفروع المتاحة لو حابب تختار فرعًا آخر:':'That branch is not currently listed for BTC / bullion service. If you’d like another option, these branches do offer it:')
+      ?ar?`خدمة منتجات BTC غير متاحة حاليًا في فروعنا في ${unlistedPlace}. دي الفروع المتاحة فيها الخدمة:`:`BTC service is not currently available at our ${unlistedPlace} branches. These branches do offer it:`
+      :ar?'الفرع ده مش مدرج ضمن فروع BTC المؤكدة. دي الفروع المتاحة لو حابب تختار فرعًا آخر:':'That branch is not currently listed for BTC service. If you’d like another option, these branches do offer it:')
     :goldCoins
-      ?ar?'أيوه، جنيهات الذهب متاحة لدى IRAM من خلال خدمة BTC والسبائك في الفروع دي:':'Yes, IRAM offers gold coins through its BTC / bullion service at these branches:'
+      ?ar?'أيوه، جنيهات الذهب متاحة لدى IRAM من خلال خدمة منتجات BTC في الفروع دي:':'Yes, IRAM offers gold coins through its BTC service at these branches:'
       :entries.length<catalog.entries.length
-        ?ar?'دي فروع خدمة BTC والسبائك المطابقة للمكان اللي سألت عنه:':'Here are the BTC / bullion branches matching the location you asked about:'
-        :ar?'أكيد، خدمة BTC والسبائك متاحة في الفروع دي:':'Sure — here are our branches with BTC / bullion service:';
+        ?ar?'دي فروع منتجات BTC المطابقة للمكان اللي سألت عنه:':'Here are the BTC branches matching the location you asked about:'
+        :ar?'أكيد، خدمة منتجات BTC متاحة في الفروع دي:':'Sure — here are our branches with BTC service:';
   const hours=hoursText([...catalog.hours,...(sharedEntryHours?[sharedEntryHours]:[])],ar);
   return {action:'answer',reason:'approved_knowledge',sources:[...new Map(refs.map(s=>[s.id,s])).values()].map(sourceRef),
     text:[intro,lines.join('\n'),hours,ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع ورقم خدمة BTC.':'Reply with a branch number or name for its full address, location link and BTC phone number.'].filter(Boolean).join('\n\n')};
@@ -146,8 +146,8 @@ function detailsForEntries(context:MessageContext,catalog:BtcCatalog,entries:Btc
   });
   return {action:'answer',reason:'approved_knowledge',sources:[...new Map(refs.map(source=>[source.id,source])).values()].map(sourceRef),text:[
     availability&&entries.length===1
-      ?(ar?`أيوه، خدمة BTC والسبائك متاحة في ${entryName(entries[0],sources,ar)}. دي التفاصيل:`:`Yes — BTC / bullion service is available at ${entryName(entries[0],sources,ar)}. Here are the details:`)
-      :entries.length>1?(ar?'دي تفاصيل فروع BTC والسبائك اللي طلبتها:':'Here are the requested BTC / bullion branch details:')
+      ?(ar?`أيوه، خدمة منتجات BTC متاحة في ${entryName(entries[0],sources,ar)}. دي التفاصيل:`:`Yes — BTC service is available at ${entryName(entries[0],sources,ar)}. Here are the details:`)
+      :entries.length>1?(ar?'دي تفاصيل فروع منتجات BTC اللي طلبتها:':'Here are the requested BTC branch details:')
       :(ar?`دي تفاصيل ${entryName(entries[0],sources,ar)}:`:`Here are the details for ${entryName(entries[0],sources,ar)}:`),
     (blocks.length>1?numberedBranchLines(blocks):blocks).join('\n\n——\n\n'),hoursText(catalog.hours,ar),
     availability&&catalog.entries.length>1?(ar?'الخدمة متاحة كمان في فروع أخرى. لو حابب، اطلب مني القائمة الكاملة وسأعرضها لك.':'We also offer this service at other branches. If you’d like, ask me for the full list and I’ll show it to you.'):''
@@ -160,8 +160,8 @@ const serviceDetailFollowUp=(text:string)=>/\b(?:btc|bullion)?\s*(?:phone|number
 function unavailableAtBranch(context:MessageContext,catalog:BtcCatalog,branch:KnowledgeSource):AgentDecision {
   const ar=branchReplyArabic(context),name=branchName(branchData(branch),ar,ar?'هذا الفرع':'this branch');
   return {action:'answer',reason:'approved_knowledge',sources:[...new Map([...catalog.sources,branch].map(source=>[source.id,source])).values()].map(sourceRef),
-    text:ar?`خدمة BTC والسبائك غير مدرجة حاليًا ضمن خدمات ${name}. لو حابب، أقدر أعرض لك قائمة الفروع المتاحة فيها الخدمة.`
-      :`BTC / bullion service is not currently listed as available at ${name}. If you’d like, I can show you the branches that do offer it.`};
+    text:ar?`خدمة منتجات BTC غير مدرجة حاليًا ضمن خدمات ${name}. لو حابب، أقدر أعرض لك قائمة الفروع المتاحة فيها الخدمة.`
+      :`BTC service is not currently listed as available at ${name}. If you’d like, I can show you the branches that do offer it.`};
 }
 
 /**
@@ -183,14 +183,14 @@ function btcUnavailableHere(context:MessageContext,catalog:BtcCatalog,sources:Kn
     const data=branchData(records[0])!;
     return {action:'answer',reason:'approved_knowledge',sources:refs,text:[
       data.address?.trim()?branchDetailText(data,ar):branchTitle(data,ar),
-      ar?'ملاحظة: خدمة BTC والسبائك غير متاحة في هذا الفرع حاليًا.':'Please note: BTC / bullion service is not currently available at this branch.',
+      ar?'ملاحظة: خدمة منتجات BTC غير متاحة في هذا الفرع حاليًا.':'Please note: BTC service is not currently available at this branch.',
     ].join('\n\n')};
   }
   const lines=numberedBranchLines(records.map(record=>branchTitle(branchData(record),ar)));
   return {action:'answer',reason:'approved_knowledge',sources:refs,text:[
     place?(ar?`فروعنا في ${place}:`:`Our branches in ${place}:`):(ar?'دي الفروع المطابقة لطلبك:':'Here are the branches matching your request:'),
     lines.join('\n'),
-    ar?'خدمة BTC والسبائك غير متاحة في الفروع دي حاليًا. لو حابب أعرض لك الفروع المتاحة فيها الخدمة، أخبرني.':'BTC / bullion service is not currently available at these branches. If you’d like, I can show you the branches that offer it.',
+    ar?'خدمة منتجات BTC غير متاحة في الفروع دي حاليًا. لو حابب أعرض لك الفروع المتاحة فيها الخدمة، أخبرني.':'BTC service is not currently available at these branches. If you’d like, I can show you the branches that offer it.',
     ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع.':'Reply with a branch number or name for its full address and location link.',
   ].join('\n\n')};
 }

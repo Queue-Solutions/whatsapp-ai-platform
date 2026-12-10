@@ -91,6 +91,8 @@ export interface MessagingRepository {
   prepare(job: MessageJob, text: string): Promise<PreparedReply | null>;
   prepareDecision?(job: MessageJob, decision: AgentDecision): Promise<PreparedReply | null>;
   recover?(job: MessageJob, code: string): Promise<"pending" | "failed">;
+  /** Drop this job's reply when a newer customer message arrived meanwhile (it is answered instead). True when dropped. */
+  supersede?(job: MessageJob): Promise<boolean>;
   complete(job: MessageJob, providerMessageId: string): Promise<void>;
   fail(job: MessageJob, state: "failed" | "needs_review", code: string): Promise<void>;
 }

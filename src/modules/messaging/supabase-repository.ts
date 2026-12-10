@@ -1,6 +1,7 @@
 import {technicalFailure,AI_RECOVERY_SUMMARY} from '../ai/recovery';
 import {boundedHistorySince} from '../ai/conversation-context';
 import {parseSurveyReply} from '../surveys/survey';
+import {REPLY_SETTLE_MS} from './process-incoming-message';
 import type { AgentDecision } from '../ai/contracts';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { WhatsAppConnection } from '../../config/whatsapp-connections';
@@ -64,7 +65,11 @@ export class SupabaseMessagingRepository implements MessagingRepository {
       await this.rpc('recover_pilot_sends',{p_phone:this.phoneNumberId,p_tenant:this.pilot.tenantId});
       return null;
     }
-    const rows=await this.rpc<MessageJob[]>('claim_message_job',{p_phone:this.phoneNumberId});
+    // Until the reply-batching migration is applied, the database has no settle
+    // parameter (PostgREST PGRST202): claim the old way rather than stop replying.
+    const settled=await this.db.rpc('claim_message_job',{p_phone:this.phoneNumberId,p_settle_ms:REPLY_SETTLE_MS});
+    const rows=(settled.error?.code==='PGRST202'?await this.rpc<MessageJob[]>('claim_message_job',{p_phone:this.phoneNumberId})
+      :settled.error?(()=>{throw new Error('Database operation failed: claim_message_job');})():settled.data) as MessageJob[];
     if(rows[0])this.assertJob(rows[0]);
     return rows[0]??null;
   }
@@ -77,15 +82,20 @@ export class SupabaseMessagingRepository implements MessagingRepository {
       .eq('tenant_id',job.tenant_id).eq('id',data.conversation_id).single();
     if(conversation.error||!conversation.data)throw new Error('Message context unavailable');
     const c=conversation.data;
-    const historyPromise=this.rpc<import('../ai/conversation-context').HistoryRow[]>('message_history_before',{
+    const historyPromise=this.rpc<Array<import('../ai/conversation-context').HistoryRow&{id:string}>>('message_history_before',{
       p_tenant:job.tenant_id,p_message:job.inbound_message_id,p_limit:16,
     });
-    const [channel,history]=await Promise.all([
+    const [channel,fullHistory]=await Promise.all([
       this.db.from('whatsapp_channels').select('enabled,mode,phone_number_id,assistant_scope').eq('tenant_id',job.tenant_id).eq('id',data.channel_id).single(),
       historyPromise,
     ]);
     if(channel.error)throw new Error('Message context unavailable');
     const ch=channel.data;
+    // Earlier messages of the same burst whose replies were dropped for this one
+    // are answered together with it, as one text.
+    const burst=data.message_type==='text'?await this.burstBefore(job.tenant_id,fullHistory,data.occurred_at):[];
+    const history=fullHistory.filter(row=>!burst.some(item=>item.id===row.id));
+    const text=burst.length?[...burst.map(item=>item.body),data.body].join('\n'):data.body;
     if(this.pilot&&(ch.mode!=='pilot'||ch.phone_number_id!==this.phoneNumberId))throw new Error('Channel mismatch');
     const selected=ch.assistant_scope==='selected'?await this.db.from('assistant_selected_conversations').select('conversation_id')
       .eq('tenant_id',job.tenant_id).eq('channel_id',data.channel_id).eq('conversation_id',data.conversation_id).maybeSingle():null;
@@ -104,10 +114,48 @@ export class SupabaseMessagingRepository implements MessagingRepository {
       .eq('tenant_id',job.tenant_id).eq('conversation_id',data.conversation_id).eq('response_provider_id',data.provider_message_id).maybeSingle():null;
     if(rating?.error)throw new Error('Survey rating unavailable');
     const activeFollowUp=['waiting','in_progress'].includes(c.attention_state)&&['collecting','ready','declined'].includes(c.followup_state);
-    return {tenantId:data.tenant_id,conversationId:data.conversation_id,text:data.body,type:data.message_type,mediaId:data.media_id??undefined,
+    return {tenantId:data.tenant_id,conversationId:data.conversation_id,text,type:data.message_type,mediaId:data.media_id??undefined,
       ...(rating?.data?{surveyRating:{score:rating.data.score as number,language:rating.data.language as 'ar'|'en'}}:{}),moderationState:data.moderation_state,blocked,eligible,history:boundedHistorySince(history,c.context_reset_at),
       followUp:activeFollowUp?{state:c.followup_state as 'collecting'|'ready'|'declined',purpose:c.followup_purpose==='career'?'career':undefined,role:c.followup_role,name:c.followup_name,phone:c.followup_phone,
         reason:c.attention_reason==='knowledge_gap'?'missing_business_information':c.attention_reason,summary:c.attention_summary}:undefined};
+  }
+  /**
+   * The customer's text messages right before this one (with no reply between)
+   * whose replies were dropped because this message followed within minutes.
+   * Oldest first.
+   */
+  private async burstBefore(tenant:string,history:Array<{id:string;body:string|null;direction:string;occurred_at?:string}>,occurredAt:string){
+    const trailing:typeof history=[];
+    for(const row of history){
+      if(row.direction!=='inbound')break;
+      if(!row.occurred_at||Date.parse(occurredAt)-Date.parse(row.occurred_at)>5*60000)break;
+      trailing.push(row);
+    }
+    if(!trailing.length)return [];
+    const ids=trailing.map(row=>row.id);
+    const [jobs,messages]=await Promise.all([
+      this.db.from('message_jobs').select('inbound_message_id').eq('tenant_id',tenant).in('inbound_message_id',ids)
+        .eq('state','skipped').eq('error_code','superseded_by_newer_inbound'),
+      this.db.from('messages').select('id,message_type').eq('tenant_id',tenant).in('id',ids),
+    ]);
+    if(jobs.error||messages.error)throw new Error('Message context unavailable');
+    const dropped=new Set((jobs.data??[]).map(row=>row.inbound_message_id as string));
+    const texts=new Set((messages.data??[]).filter(row=>row.message_type==='text').map(row=>row.id as string));
+    // Stop at the first message that was answered (or is not text): only a contiguous burst is merged.
+    const burst:Array<{id:string;body:string}>=[];
+    for(const row of trailing){
+      if(!dropped.has(row.id)||!texts.has(row.id)||!row.body?.trim())break;
+      burst.push({id:row.id,body:row.body.trim()});
+    }
+    return burst.reverse();
+  }
+  async supersede(job:MessageJob){
+    this.assertJob(job);
+    const {data,error}=await this.db.rpc('supersede_message_job',{p_job:job.id,p_lease:job.lease_token});
+    // Before the reply-batching migration the check does not exist yet: reply as before.
+    if(error?.code==='PGRST202')return false;
+    if(error)throw new Error('Database operation failed: supersede_message_job');
+    return data===true;
   }
   recordTranscript(job:MessageJob,text:string){
     this.assertJob(job);

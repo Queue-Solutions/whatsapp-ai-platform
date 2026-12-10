@@ -150,3 +150,14 @@ Migration: `20261205160000_voice_transcripts.sql`. Apply it before deploying.
 - **Low ratings.** A rating of 1 or 2 flags the conversation as **Low satisfaction rating** in Needs attention. The assistant stays on, and an existing issue is never overwritten.
 - **In the inbox.** The header shows "Rated 4/5 ★★★★" or "Survey sent · No rating yet"; the survey and the tapped option appear in the transcript, and Conversation activity logs both.
 - Migration: `20261207120000_satisfaction_surveys.sql`.
+
+## Quick bursts of messages (2026-12-10)
+
+Customers often split one thought over several messages ("01116657662", then "عماد"). The assistant answers the burst once:
+
+- **Settle time.** A new message is answered after a 3-second settle time (`REPLY_SETTLE_MS`, passed to `claim_message_job`), so the rest of a quick burst arrives first.
+- **Merging.** Earlier messages of the burst are skipped as superseded, and the latest is answered with all of their text, oldest first.
+- **Late messages.** If the customer writes again while a reply is being prepared, that reply is dropped before anything is sent (`supersede_message_job`). The newer message is then answered with both texts.
+- **What never merges.** Reactions and stickers never cause a drop. Only text messages from the last 5 minutes with no reply between them are merged.
+
+Migration: `20261210120000_reply_batching.sql`. Until it is applied, the worker claims and replies as before.

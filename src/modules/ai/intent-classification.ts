@@ -7,7 +7,7 @@ import type {MessageContext} from '../messaging/types';
 
 export const intentNames=[
   'greeting','thanks','contact_details','human_followup','complaint','returns','online_links','career','repair','branch','nearest_branch',
-  'btc_question','business_question','unrelated','ambiguous',
+  'btc_question','price_enquiry','product_enquiry','business_question','unrelated','ambiguous',
 ] as const;
 export const intentDecisionSchema=z.object({
   intent:z.enum(intentNames),
@@ -58,13 +58,14 @@ Intent priority:
 3. An explicit request for a person, employee, callback or personal contact that is not about hiring or HR is human_followup even when it also mentions a branch, product or website. Never use human_followup merely because the request is unclear, information may be missing, the customer says no, or the customer is choosing a product.
 4. A report of a bad experience, damaged/wrong/missing order, poor service, an explicitly stated complaint, or an unresolved earlier attempt is complaint. Wanting a return, exchange, cancellation or refund does not by itself prove a complaint.
 5. A straightforward request or question about returning, exchanging, cancelling or refunding a purchase is returns when the latest message does not report a negative incident. This includes "I want to return a bracelet", "where do I return it?", "عايز أرجع إسورة" and ordinary misspellings. Use the approved policy FAQ instead of human_followup or complaint.
-6. Requests to browse, buy online, see collections, or obtain website/social accounts are online_links.
-7. Item maintenance or fixing is repair.
-8. Branch/address/hours/location requests are branch. Requests for the closest branch are nearest_branch.
-9. Non-branch BTC/bullion questions are btc_question. Other questions about the business are business_question. A broad but clear request for the business's services, products, offerings or capabilities is business_question, not ambiguous, even when it does not name a specific service.
-10. Use greeting or thanks only when that is the whole purpose. Use unrelated for requests outside business support. Use ambiguous only when the intended business task genuinely cannot be determined. Do not use ambiguous merely because a clear business question is broad, short, informal or misspelled.
+6. A question about the price or cost of any item, or of gold, is price_enquiry. A question whether IRAM has, sells or stocks a specific item, design, size or carat, whether an item is available at a branch, or a wish to buy or reserve a specific item in store is product_enquiry. Examples: "I'm looking for a tennis bracelet", "عندكم شبكات سوليتير؟", "الانسيال ده موجود في فرع سيتي ستارز؟".
+7. Requests to browse, buy online, see collections, or obtain website/social accounts are online_links.
+8. Item maintenance or fixing is repair.
+9. Branch/address/hours/location requests are branch. Requests for the closest branch are nearest_branch.
+10. Other non-branch BTC questions are btc_question. Other questions about the business are business_question. A broad but clear request for the business's services, products, offerings or capabilities is business_question, not ambiguous, even when it does not name a specific service.
+11. Use greeting or thanks only when that is the whole purpose. Use unrelated for requests outside business support. Use ambiguous only when the intended business task genuinely cannot be determined. Do not use ambiguous merely because a clear business question is broad, short, informal or misspelled.
 
-Use product only when the customer or recent customer context establishes jewelry or BTC. Use unknown otherwise. For a branch request, select branchLabels only from the supplied branch catalog. A named branch gets detail. A city/area containing several catalog branches gets every matching label and directory. An all-branches request gets directory with an empty branchLabels list. Set branchDetail to address, hours or phone only when that exact detail was requested; use general for a branch/location selection with no narrower detail and none outside branch intents. Never guess a branch from a weak resemblance; leave branchLabels empty if uncertain. nearest_branch must use branchMode nearest. For human_followup and complaint, summary briefly states only the customer's request/problem in their language; otherwise summary must be empty.
+product: btc only for gold bars (سبائك/سبايك) and gold coins (جنيه ذهب، نص جنيه، ربع جنيه) or the word BTC. Every other named item is jewelry, including engagement sets (شبكات), wedding bands (دبل), rings, chains (سلاسل), bracelets (انسيال، أساور), earrings (حلقان), tennis pieces (تونزات), necklaces (كوليهات), pendants (تعليقة), charms (شارمز) and any diamond or gold piece. Use unknown only when neither the latest message nor recent customer context names an item or product line. For a branch request, select branchLabels only from the supplied branch catalog. A named branch gets detail. A city/area containing several catalog branches gets every matching label and directory. An all-branches request gets directory with an empty branchLabels list. Set branchDetail to address, hours or phone only when that exact detail was requested; use general for a branch/location selection with no narrower detail and none outside branch intents. Never guess a branch from a weak resemblance; leave branchLabels empty if uncertain. nearest_branch must use branchMode nearest. For human_followup and complaint, summary briefly states only the customer's request/problem in their language, and names any specific item and branch the customer mentioned; otherwise summary must be empty.
 
 Presentation corrections are semantic instructions about the answer, not new branch-detail requests. If the customer asks for branch names only, a simple/short list, or explicitly says to omit addresses, maps or details, use branchMode directory and branchDetail general. If the customer explicitly asks for one or more addresses, locations, maps or full details, use branchMode detail and the matching branchDetail. A bare branch-directory request should never be expanded into every branch's full address.
 
@@ -85,7 +86,7 @@ export function catalogFingerprint(sources:KnowledgeSource[]){
   }
   // Version the semantic contract so durable decisions made before new fields
   // or classification rules cannot be replayed under a newer workflow.
-  return `v4-${first.toString(36)}${second.toString(36)}`;
+  return `v5-${first.toString(36)}${second.toString(36)}`;
 }
 export function isStoredIntentDecision(value:unknown,fingerprint:string):value is StoredIntentDecision {
   if(!value||typeof value!=='object')return false;

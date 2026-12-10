@@ -38,8 +38,8 @@ describe('per-branch service settings',()=>{
   it('uses the same branch service answer when “both” follows the product question',async()=>{
     const korba=branch('korba','IRAM Korba',{btc:true}),complete=vi.fn();
     const decision=await new GroundedStrategy(async()=>[korba],{reserve:vi.fn(),finish:vi.fn()},{complete}).reply({...base,text:'Both',history:[
-      {role:'user',content:'Does Korba have BTC only?'},{role:'assistant',content:'Are you looking for jewelry or BTC / bullion products?'},
+      {role:'user',content:'Does Korba have BTC only?'},{role:'assistant',content:'Are you looking for jewelry or BTC products?'},
     ]});
-    expect(decision.text).toMatch(/jewelry.*BTC \/ bullion service/);expect(decision.text).not.toContain('are you looking');expect(complete).not.toHaveBeenCalled();
+    expect(decision.text).toMatch(/jewelry.*BTC service/);expect(decision.text).not.toContain('are you looking');expect(complete).not.toHaveBeenCalled();
   });
 });

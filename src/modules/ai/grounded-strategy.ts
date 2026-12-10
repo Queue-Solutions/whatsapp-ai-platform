@@ -20,7 +20,8 @@ import { knowledgeGap } from './knowledge-gap';
 import { activeFollowUpReply, beginFollowUp, continueFollowUp, isCareerEnquiry, repeatFollowUp } from './follow-up';
 import {careerFaqReply} from './career-faq';
 import {repairFaqReply,repairBranchCatalog,repairBranchRecords} from './repair-faq';
-import {pricingReply} from './pricing';
+import {directPriceQuestion,asksWhyNoPrice} from './pricing';
+import {salesEnquiryReply,salesSelectionReply,withTicketBranch} from './sales-enquiry';
 import { formatReply, formatBusinessReply, formatBranchReply } from './reply-format';
 import { buildRequest, ModelFailure, type ModelProvider } from './openai';
 import {buildIntentRequest,catalogFingerprint,contextForIntent,isStoredIntentDecision,validatedContactName,type IntentDecision,type StoredIntentDecision} from './intent-classification';
@@ -34,7 +35,7 @@ export function fallback(context: MessageContext, reason: string, action: AgentD
   const text = action === 'handoff'
     ? ar ? 'يتطلب طلبك متابعة شخصية من فريق IRAM. سيتم إيقاف الردود الآلية لهذه المحادثة حتى يتمكن الفريق من مراجعتها والرد عليك.' : 'Your request requires personal attention from the IRAM team. Automated replies will be paused while the team reviews the conversation and responds.'
     : reason === 'answer_not_supported'
-      ? ar ? 'أنا هنا لمساعدتك في كل ما يخص IRAM: المجوهرات، ومنتجات BTC والسبائك، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nبماذا يمكنني مساعدتك؟' : 'I can help with anything related to IRAM: jewelry, BTC and bullion, our branches, maintenance, and returns or exchanges.\n\nWhat would you like to know?'
+      ? ar ? 'أنا هنا لمساعدتك في كل ما يخص IRAM: المجوهرات، ومنتجات BTC، والفروع، والصيانة، والاستبدال والاسترجاع.\n\nبماذا يمكنني مساعدتك؟' : 'I can help with anything related to IRAM: jewelry, BTC products, our branches, maintenance, and returns or exchanges.\n\nWhat would you like to know?'
       : ar ? 'لا تتوفر لديّ معلومة مؤكدة عن هذا الطلب حاليًا. ممكن توضح لي استفسارك أكثر، أو تتواصل مع فريق IRAM مباشرة؟' : 'I don’t have confirmed information about this request at the moment. Could you tell me a little more about what you need, or contact the IRAM team directly?';
   return { text, action, reason, sources: [] };
 }
@@ -97,8 +98,8 @@ const defaultRetryDelay=(milliseconds:number)=>new Promise<void>(resolve=>setTim
 function safeRecoveryFallback(context:MessageContext):AgentDecision {
   const ar=customerLanguage(context)==='ar';
   return {action:'clarify',reason:RECOVERY_FALLBACK_REASON,sources:[],text:ar
-    ?'وصلتني رسالتك. لم أتمكن من تأكيد الإجابة الآن، لكن يمكنني مساعدتك في المجوهرات، منتجات BTC والسبائك، الفروع، الصيانة، الاسترجاع والاستبدال، أو التواصل مع أحد ممثلي IRAM. اكتب الخدمة التي تريدها وسأكمل معك.'
-    :'I received your message. I could not confirm the answer right now, but I can help with jewelry, BTC and bullion, branches, repairs, returns and exchanges, or contacting an IRAM representative. Tell me which service you need and I’ll continue with you.'};
+    ?'وصلتني رسالتك. لم أتمكن من تأكيد الإجابة الآن، لكن يمكنني مساعدتك في المجوهرات، منتجات BTC، الفروع، الصيانة، الاسترجاع والاستبدال، أو التواصل مع أحد ممثلي IRAM. اكتب الخدمة التي تريدها وسأكمل معك.'
+    :'I received your message. I could not confirm the answer right now, but I can help with jewelry, BTC products, branches, repairs, returns and exchanges, or contacting an IRAM representative. Tell me which service you need and I’ll continue with you.'};
 }
 /**
  * A number picked from a numbered list follows that list's own service: a BTC
@@ -137,10 +138,20 @@ export class GroundedStrategy implements ReplyStrategy {
       const recovery=safeRecoveryFallback(resolved);
       return {...recovery,...(decision.usage?{usage:decision.usage}:{}),text:formatBusinessReply(recovery.text)};
     }
-    const followUp=decision.followUp?decision:decision.action==='handoff'||decision.reason==='missing_business_information'
-      ? beginFollowUp(context,decision):decision;
+    let followUp=decision;
+    if(!decision.followUp&&(decision.action==='handoff'||decision.reason==='missing_business_information')){
+      // The ticket names the branch the customer asked about, when there is one.
+      let sources:KnowledgeSource[]=[];
+      try{sources=await this.loadSources(context.tenantId);}catch{}
+      followUp=beginFollowUp(context,withTicketBranch(context,decision,sources));
+    }
     return {...followUp,text:followUp.reason.startsWith('social_')?formatReply(followUp.text):formatBusinessReply(followUp.text),
       ...(followUp.attentionSummary?{attentionSummary:formatReply(followUp.attentionSummary)}: {})};
+  }
+  /** A sales ticket while another ticket is open keeps the open one instead of replacing it. */
+  private salesTicket(context:MessageContext,decision:AgentDecision):AgentDecision {
+    if(decision.action!=='handoff'||!['ready','declined'].includes(context.followUp?.state??''))return decision;
+    return activeFollowUpReply(context,'request')??decision;
   }
   private async classifyIntent(context:MessageContext,sources:KnowledgeSource[]):Promise<IntentDecision|null>{
     if(!this.provider.classifyIntent||!context.requestKey)return null;
@@ -190,10 +201,16 @@ export class GroundedStrategy implements ReplyStrategy {
     // Resolve them before classification so stale issue history (or a cached
     // classifier result) can never reopen a completed personal follow-up.
     const social=socialReply(context.text,context.history);if(social)return social;
-    // Live prices are deliberately handled as a known policy, not as missing
-    // knowledge. This also explains an immediate "why?" from older conversations
-    // that entered contact collection before the price policy existed.
-    const pricing=pricingReply(context);if(pricing)return pricing;
+    // Prices are confirmed by a sales advisor at a branch, not by the assistant:
+    // the reply points to the online shop and asks which branch is closest. This
+    // also explains an immediate "why?" from older conversations that entered
+    // contact collection before the price policy existed.
+    const explainPrice=asksWhyNoPrice(context);
+    if(explainPrice||directPriceQuestion(context.text)){
+      let loaded:KnowledgeSource[]=[];
+      try{loaded=await this.loadSources(context.tenantId);}catch{}
+      return this.salesTicket(context,salesEnquiryReply(context,loaded,'price',{explain:explainPrice}));
+    }
     // A completed ticket stays singular while normal questions continue through
     // the regular business routes. Only another handoff request or a delayed-
     // contact complaint is intercepted here.
@@ -219,6 +236,10 @@ export class GroundedStrategy implements ReplyStrategy {
       if(knowledgeUnavailable)return fallback(context,'knowledge_unavailable');
       return careerFaqReply(context,sources,true)??fallback(context,'career_information_unavailable');
     }
+    // The branch the customer picks after a price or product question opens a
+    // ticket for that branch's sales advisor.
+    const salesPick=knowledgeUnavailable||contactReply?null:salesSelectionReply(context,sources);
+    if(salesPick)return this.salesTicket(context,salesPick);
     if(!this.provider.classifyIntent){
       const attention=detectAttention(context.text);
       if(attention)return {...fallback(context,attention,'handoff'),attentionSummary:summarizeAttention(context.text,attention)};
@@ -296,6 +317,11 @@ export class GroundedStrategy implements ReplyStrategy {
       return socialReply(useClassification.normalizedQuery,context.history,useClassification.intent)!;
     }
     if(useClassification?.intent==='unrelated')return fallback(context,'answer_not_supported');
+    // Price and stock questions go to a branch's sales advisor. A question
+    // whether gold bars or coins are available is answered from the BTC branches.
+    if(!knowledgeUnavailable&&(useClassification?.intent==='price_enquiry'
+      ||(useClassification?.intent==='product_enquiry'&&classifiedProduct!=='btc')))
+      return this.salesTicket(context,salesEnquiryReply(context,sources,useClassification.intent==='price_enquiry'?'price':'availability'));
     // Ambiguity from the compact classifier is advisory, not a terminal answer.
     // Let the grounded answer model review the request alongside relevant approved
     // knowledge. It can still ask one clarification when the request is genuinely
