@@ -34,4 +34,8 @@ end; $$;
 revoke all on function public.reset_conversation_context(uuid,timestamptz) from public,anon;
 grant execute on function public.reset_conversation_context(uuid,timestamptz) to authenticated;
 
+-- Apply the same to conversations already reset before this migration ran.
+delete from public.satisfaction_surveys s using public.conversations c
+  where c.id=s.conversation_id and c.tenant_id=s.tenant_id and c.context_reset_at is not null and s.created_at<c.context_reset_at;
+
 commit;

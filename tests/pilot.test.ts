@@ -402,6 +402,11 @@ describe('durable pilot guards',()=>{
   expect((await send(second))[0].v.state).toBe('new');
   await expect(send(third)).rejects.toThrow('Survey already sent');
   expect(await rows('select id,score from public.satisfaction_surveys where conversation_id=$1',[c.id])).toEqual([{id:second,score:null}]);
+  // Applying the migration also clears surveys from resets made before it existed.
+  await db.query("update public.satisfaction_surveys set created_at=now()-interval '1 minute' where id=$1",[second]);
+  await db.query("update public.conversations set context_reset_at=now()-interval '30 seconds' where id=$1",[c.id]);
+  await db.exec(await readFile(new URL('../supabase/migrations/20261210140000_reset_clears_surveys.sql',import.meta.url),'utf8'));
+  expect(await rows('select id from public.satisfaction_surveys where conversation_id=$1',[c.id])).toEqual([]);
  });
  it('waits for a quick burst before answering, ignores reactions, and drops a reply when the customer wrote again',async()=>{
   await authorize(true,[phone]);await selectedTurn('burst-first');

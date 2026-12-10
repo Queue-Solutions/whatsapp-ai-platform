@@ -12,7 +12,7 @@ import { Inbox } from './inbox-ui';
 import { AttentionLink } from './inbox-attention';
 import {Analytics} from './analytics-ui';
 import {RecommendationIndicator} from './recommendation-indicator';
-import { NewUser } from './new-user-ui';
+import { UserManagement } from './user-management-ui';
 import { canOpenView, isAdminRole, loginEmail, type DashboardView } from '@/modules/admin/dashboard-roles';
 
 type Config = { url: string; key: string } | null;
@@ -50,7 +50,7 @@ export function Dashboard({ config, view='knowledge' }: { config: Config; view?:
       <a href="/dashboard/recommendations" className={view==='recommendations'?'nav-active':'nav-link'}><span aria-hidden="true">✦</span> AI recommendations {userId && db && memberships && <RecommendationIndicator key={userId} db={db}/>}</a></>}
       <div className="sidebar-bottom"><span className="status-dot" /> Your business, in your words.<p>Give your assistant the answers your customers need.</p></div>
     </aside>
-    <div className="dashboard-main"><header className="topbar"><span>Workspace <span className="slash">/</span> {view==='blacklist'?'Blacklist':view==='inbox'?'Inbox':view==='analytics'?'Analytics':view==='recommendations'?'AI recommendations':'Business knowledge'}</span>{userId && db && memberships ? <span className="topbar-actions">{isAdmin && <NewUser key={userId} db={db} memberships={memberships.filter(m => isAdminRole(m.role))} />}<AttentionLink key={userId} db={db} /></span> : <span className="workspace-badge">Queue Solutions</span>}</header>
+    <div className="dashboard-main"><header className="topbar"><span>Workspace <span className="slash">/</span> {view==='blacklist'?'Blacklist':view==='inbox'?'Inbox':view==='analytics'?'Analytics':view==='recommendations'?'AI recommendations':'Business knowledge'}</span>{userId && db && memberships ? <span className="topbar-actions">{isAdmin && <UserManagement key={userId} db={db} memberships={memberships.filter(m => isAdminRole(m.role))} />}<AttentionLink key={userId} db={db} /></span> : <span className="workspace-badge">Queue Solutions</span>}</header>
       {checking || (userId && db && (!memberships || !allowed)) ? <main className="content"><p role="status">Checking your session…</p></main> : userId && db && memberships ? view==='blacklist'?<Blacklist key={userId} db={db}/>:view==='inbox'?<Inbox key={userId} db={db}/>:view==='analytics'||view==='recommendations'?<Analytics key={`${userId}:${view}`} db={db} view={view}/>:<Editor key={userId} db={db} /> : <Login db={db} />}
       <footer className="site-footer"><a href="https://queuesolutions.org" target="_blank" rel="noopener noreferrer"><span className="footer-mark"><Image src="/queue-solutions-logo.png" alt="" width={32} height={32} /></span><span>Made by <strong>Queue Solutions</strong></span></a></footer>
     </div>
