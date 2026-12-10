@@ -1,6 +1,7 @@
 'use client';
 import Image from 'next/image';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { KnowledgeEditor, type Membership } from '@/modules/admin/knowledge-editor';
 import { branchFields, emptyBranch, type Branch, type Faq } from '@/modules/knowledge/questionnaire';
@@ -11,9 +12,10 @@ import { Inbox } from './inbox-ui';
 import { AttentionLink } from './inbox-attention';
 import {Analytics} from './analytics-ui';
 import {RecommendationIndicator} from './recommendation-indicator';
+import { NewUser } from './new-user-ui';
+import { canOpenView, isAdminRole, loginEmail, type DashboardView } from '@/modules/admin/dashboard-roles';
 
 type Config = { url: string; key: string } | null;
-type DashboardView='knowledge'|'inbox'|'blacklist'|'analytics'|'recommendations';
 export function Dashboard({ config, view='knowledge' }: { config: Config; view?:DashboardView }) {
   const db = useMemo(() => config ? createClient(config.url, config.key) : null, [config]);
   const [userId, setUserId] = useState<string | null>(null);
@@ -25,16 +27,31 @@ export function Dashboard({ config, view='knowledge' }: { config: Config; view?:
     const { data } = db.auth.onAuthStateChange((_event, session) => { setUserId(session?.user.id ?? null); setChecking(false); });
     return () => { active = false; data.subscription.unsubscribe(); };
   }, [db]);
+  // The signed-in user's businesses decide which pages they can open; the database enforces the same roles.
+  const [access, setAccess] = useState<{ user: string; memberships: Membership[] } | null>(null);
+  useEffect(() => {
+    if (!db || !userId) return;
+    let active = true;
+    void new KnowledgeEditor(db).memberships().then(rows => rows, () => []).then(rows => { if (active) setAccess({ user: userId, memberships: rows }); });
+    return () => { active = false; };
+  }, [db, userId]);
+  const memberships = access?.user === userId ? access.memberships : null;
+  const roles = memberships?.map(m => m.role) ?? [];
+  const isAdmin = roles.some(isAdminRole);
+  const allowed = !!memberships && canOpenView(roles, view);
+  const router = useRouter();
+  useEffect(() => { if (memberships && !allowed) router.replace('/dashboard/inbox'); }, [memberships, allowed, router]);
+  const signedIn = !!userId && !!db && !!memberships;
   return <div className="dashboard">
     <aside className="sidebar"><a className="brand" href="/dashboard" aria-label="Queue Solutions home"><span className="brand-mark"><Image src="/queue-solutions-logo.png" alt="" width={80} height={80} priority /></span><span className="brand-name">ueue<span className="brand-small">SOLUTIONS</span></span></a>
-      <div className="workspace-label">YOUR WORKSPACE</div><a href="/dashboard" className={view==='knowledge'?'nav-active':'nav-link'}><span aria-hidden="true">▤</span> Business knowledge</a><a href="/dashboard/inbox" className={view==='inbox'?'nav-active':'nav-link'}><span aria-hidden="true">☷</span> Inbox {userId && db && <AttentionLink key={userId} db={db} compact />}</a>
+      <div className="workspace-label">YOUR WORKSPACE</div>{(!signedIn || isAdmin) && <a href="/dashboard" className={view==='knowledge'?'nav-active':'nav-link'}><span aria-hidden="true">▤</span> Business knowledge</a>}<a href="/dashboard/inbox" className={view==='inbox'?'nav-active':'nav-link'}><span aria-hidden="true">☷</span> Inbox {userId && db && <AttentionLink key={userId} db={db} compact />}</a>
       <a href="/dashboard/blacklist" className={view==='blacklist'?'nav-active':'nav-link'}><span aria-hidden="true">⊘</span> Blacklist {userId && db && <BlacklistIndicator key={userId} db={db}/>}</a>
-      <a href="/dashboard/analytics" className={view==='analytics'?'nav-active':'nav-link'}><span aria-hidden="true">⌁</span> Analytics</a>
-      <a href="/dashboard/recommendations" className={view==='recommendations'?'nav-active':'nav-link'}><span aria-hidden="true">✦</span> AI recommendations {userId && db && <RecommendationIndicator key={userId} db={db}/>}</a>
+      {(!signedIn || isAdmin) && <><a href="/dashboard/analytics" className={view==='analytics'?'nav-active':'nav-link'}><span aria-hidden="true">⌁</span> Analytics</a>
+      <a href="/dashboard/recommendations" className={view==='recommendations'?'nav-active':'nav-link'}><span aria-hidden="true">✦</span> AI recommendations {userId && db && memberships && <RecommendationIndicator key={userId} db={db}/>}</a></>}
       <div className="sidebar-bottom"><span className="status-dot" /> Your business, in your words.<p>Give your assistant the answers your customers need.</p></div>
     </aside>
-    <div className="dashboard-main"><header className="topbar"><span>Workspace <span className="slash">/</span> {view==='blacklist'?'Blacklist':view==='inbox'?'Inbox':view==='analytics'?'Analytics':view==='recommendations'?'AI recommendations':'Business knowledge'}</span>{userId && db ? <AttentionLink key={userId} db={db} /> : <span className="workspace-badge">Queue Solutions</span>}</header>
-      {checking ? <main className="content"><p role="status">Checking your session…</p></main> : userId && db ? view==='blacklist'?<Blacklist key={userId} db={db}/>:view==='inbox'?<Inbox key={userId} db={db}/>:view==='analytics'||view==='recommendations'?<Analytics key={`${userId}:${view}`} db={db} view={view}/>:<Editor key={userId} db={db} /> : <Login db={db} />}
+    <div className="dashboard-main"><header className="topbar"><span>Workspace <span className="slash">/</span> {view==='blacklist'?'Blacklist':view==='inbox'?'Inbox':view==='analytics'?'Analytics':view==='recommendations'?'AI recommendations':'Business knowledge'}</span>{userId && db && memberships ? <span className="topbar-actions">{isAdmin && <NewUser key={userId} db={db} memberships={memberships.filter(m => isAdminRole(m.role))} />}<AttentionLink key={userId} db={db} /></span> : <span className="workspace-badge">Queue Solutions</span>}</header>
+      {checking || (userId && db && (!memberships || !allowed)) ? <main className="content"><p role="status">Checking your session…</p></main> : userId && db && memberships ? view==='blacklist'?<Blacklist key={userId} db={db}/>:view==='inbox'?<Inbox key={userId} db={db}/>:view==='analytics'||view==='recommendations'?<Analytics key={`${userId}:${view}`} db={db} view={view}/>:<Editor key={userId} db={db} /> : <Login db={db} />}
       <footer className="site-footer"><a href="https://queuesolutions.org" target="_blank" rel="noopener noreferrer"><span className="footer-mark"><Image src="/queue-solutions-logo.png" alt="" width={32} height={32} /></span><span>Made by <strong>Queue Solutions</strong></span></a></footer>
     </div>
   </div>;
@@ -45,13 +62,13 @@ function Login({ db }: { db: SupabaseClient | null }) {
     event.preventDefault(); if (!db) return;
     const form = new FormData(event.currentTarget); setBusy(true); setError('');
     try {
-      const { error } = await db.auth.signInWithPassword({ email: String(form.get('email')).trim(), password: String(form.get('password')) });
-      if (error) setError('Could not sign in. Check your email and password and try again.');
+      const { error } = await db.auth.signInWithPassword({ email: loginEmail(String(form.get('email'))), password: String(form.get('password')) });
+      if (error) setError('Could not sign in. Check your username or email and your password, then try again.');
     } catch { setError('Could not connect. Please try again.'); } finally { setBusy(false); }
   }
   return <main className="login-wrap"><div className="eyebrow">BUSINESS KNOWLEDGE</div><h1>A helpful answer<br />starts with you.</h1><p className="intro">Add your locations, opening hours and frequently asked questions. Keep every answer accurate and up to date.</p>
     <form className="login-card" onSubmit={signIn}><h2>Sign in to your workspace</h2><p>Use the account provided by your administrator.</p>
-      <label>Email address<input name="email" type="email" autoComplete="username" required disabled={!db || busy} /></label>
+      <label>Username or email<input name="email" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={!db || busy} /></label>
       <label>Password<input name="password" type="password" autoComplete="current-password" required disabled={!db || busy} /></label>
       {!db && <p className="notice">Dashboard access is being prepared. Your administrator needs to finish the sign-in setup.</p>}
       {error && <p className="error" role="alert">{error}</p>}<button className="primary" disabled={!db || busy}>{busy ? 'Signing in…' : 'Sign in →'}</button>

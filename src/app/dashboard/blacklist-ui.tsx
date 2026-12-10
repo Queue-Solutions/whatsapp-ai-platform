@@ -9,7 +9,7 @@ export function Blacklist({db}:{db:SupabaseClient}){
   const [entries,setEntries]=useState<BlacklistEntry[]>([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0),[limit,setLimit]=useState(50);
   useEffect(()=>{let active=true;void new KnowledgeEditor(db).memberships().then(m=>{if(active){setMemberships(m);setTenant(m[0]?.tenant_id??'');if(!m.length)setLoading(false);}}).catch(()=>{if(active){setError('Could not load business access.');setLoading(false);}});return()=>{active=false;};},[db]);
   useEffect(()=>{if(!tenant)return;let active=true;void repository.list(tenant,state,limit).then(rows=>{if(active)setEntries(rows);}).catch(e=>{if(active)setError((e as Error).message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[repository,tenant,state,refresh,limit]);
-  const canReview=['owner','admin'].includes(memberships.find(m=>m.tenant_id===tenant)?.role??'');
+  const canReview=['owner','admin','agent'].includes(memberships.find(m=>m.tenant_id===tenant)?.role??'');
   async function review(entry:BlacklistEntry,action:'kept'|'removed'){
     setBusy(true);setError('');setNotice('');
     try{await repository.review(tenant,entry,action);window.dispatchEvent(new Event('blacklist-updated'));setNotice(action==='kept'?'Block kept. This customer will stay blocked.':'Block removed. New messages can be handled using the conversation’s existing assistant setting. Old messages will not be replayed.');setLoading(true);setRefresh(n=>n+1);}catch(e){setError((e as Error).message);}finally{setBusy(false);}

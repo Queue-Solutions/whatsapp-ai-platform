@@ -109,7 +109,8 @@ function AssistantAvailabilityControl({repository,tenant,canApprove,disabled,onW
   };
   return <section className="assistant-availability" aria-labelledby="assistant-availability-title">
     <div className="assistant-availability-heading"><div><span className={`availability-status ${scope}`}>{labels[scope].title}</span><h2 id="assistant-availability-title">Assistant availability</h2><p>Choose where the AI is allowed to answer. This does not change Meta recipient verification.</p></div>{dirty&&<span className="unsaved-indicator">Unsaved changes</span>}</div>
-    {loading?<p role="status">Loading assistant settings…</p>:<fieldset disabled={disabled||saving}>
+    {!canApprove&&<p className="availability-locked-note">Only admins can change where the assistant replies.</p>}
+    {loading?<p role="status">Loading assistant settings…</p>:<fieldset disabled={disabled||saving||!canApprove}>
       <legend className="sr-only">Assistant availability mode</legend>
       <div className="availability-options">{(['all','off','selected'] as AssistantScope[]).map(value=>{const locked=value==='all'&&!!saved?.selectedOnly&&!saved.allChatsUnlocked&&saved.scope!=='all';
         return <label className={`${scope===value?'selected':''}${locked?' locked':''}`} key={value} title={locked?'Locked for the IRAM pilot':undefined}><input type="radio" name={`assistant-scope-${tenant}`} value={value} checked={scope===value} disabled={locked} onChange={()=>{setScope(value);setNotice('');}}/><span><strong>{labels[value].title}{locked&&<em className="lock-badge">Locked</em>}</strong><small>{locked?'Replies to every customer. Locked for this pilot until IRAM approves going live.':labels[value].description}</small></span></label>;})}</div>
