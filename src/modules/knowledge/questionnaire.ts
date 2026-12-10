@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { coordinates } from '../ai/branch-location';
 
 export const starterQuestions = [
   ['about', 'What does your business do, and which products or services do you offer?'],
@@ -59,9 +60,14 @@ export function validateFaq(faq: Faq, publish: boolean) {
   if (publish && !faq.answer.trim()) throw new Error('Add an answer before approving this question.');
 }
 const hasArabic = (text = '') => /\p{Script=Arabic}/u.test(text);
+/** "30.0893, 31.3279", or a Google Maps link that contains the coordinates. */
+export function branchCoordinates(text: string) { return coordinates(text.trim()); }
+export function formatCoordinates(latitude?: string, longitude?: string) {
+  return latitude?.trim() && longitude?.trim() ? `${latitude.trim()}, ${longitude.trim()}` : latitude?.trim() ?? '';
+}
 export function validateBranch(value: BranchValue, publish: boolean) {
   const parsed = branchSchema.safeParse(value);
-  if (!!value.latitude?.trim() !== !!value.longitude?.trim()) throw new Error('Provide both latitude and longitude, or leave both blank.');
+  if (!!value.latitude?.trim() !== !!value.longitude?.trim()) throw new Error('Enter the exact location as two numbers, e.g. 30.0893, 31.3279, or leave it blank.');
   if (!parsed.success) throw new Error(parsed.error.issues[0].message);
   if (publish && (!value.name.trim() || !value.address.trim() || !value.hours.trim()))
     throw new Error('Add the branch name, address and working hours before approving it.');

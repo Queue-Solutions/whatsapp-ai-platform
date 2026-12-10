@@ -85,6 +85,12 @@ Personal follow-up tickets no longer disable branch assistance. Once contact col
 - **Area matching tiers.** Deterministic matches are tiered: branch name, city, or address. A broader semantic selection is accepted only when the deterministic match came from an address; a named branch or city is never widened by the classifier (for example Tagamo3 returns only the New Cairo branches).
 - **Single-branch areas** answer “Yes — we have a branch in X” with the branch detail instead of a one-item list. A named area with no BTC/maintenance branch shows that area's branches and states the service is not available there, rather than reusing an earlier active branch.
 - **Nearest branch.** Branches without map coordinates are placed approximately, at the average of pinned branches in the same saved city or at the geocoded city centre, and are marked approximate. Results are sorted by distance.
+
+## Branch locations and typed places (2026-12-10)
+
+- **Exact branch coordinates.** Each branch has an "Exact location (coordinates)" field in the dashboard. It fills itself from the Google Maps link when the link contains coordinates (`POST /api/dashboard/branch-location` follows Google Maps hosts only). Links shared from the Google Maps phone app usually open a place page without coordinates; the form then asks for them. In Google Maps, long-press the branch and copy the two numbers.
+- **The customer's own city.** When the customer names the city or name of exactly one branch, and that branch has no exact coordinates, that branch is the answer. Before, it was dropped from the distance ranking and a branch in another city was offered.
+- **Typed places.** The classifier's approximate centre of a place quoted from the customer's own words is used before the public geocoder (Photon). Photon is asked only when the classifier gives no position. OpenStreetMap often lacks Egyptian districts, stores them twice, or misreads names like "الساحل" and Franco-Arabic spellings, and the public Photon server blocks bursts of requests. Before the classifier runs, a typed place is not sent to Photon at all.
 - **Non-text messages.** Reactions and stickers receive no reply. Voice notes, images and other media get a short request to write the question in text.
 - **Follow-up tickets.** Standalone “no / لا / لاء” declines contact collection. A complaint about an open ticket gets an apology plus confirmation that the request is already with the IRAM team, without creating a duplicate ticket.
 

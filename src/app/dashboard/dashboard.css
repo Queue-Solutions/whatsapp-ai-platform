@@ -152,3 +152,6 @@
 .add-user-form{border-top:1px solid var(--line);padding-top:18px}.add-user-form h3{margin-bottom:4px}.add-user-form>p{color:var(--muted);font-size:12px;margin:0}
 .add-user-actions{display:flex;gap:10px;margin-top:20px}.add-user-actions button{flex:1}.dashboard .add-user-actions .primary{margin-top:0}
 @media(max-width:720px){.user-list li{grid-template-columns:1fr auto;}.user-list li>button,.user-list-spacer{grid-column:1/-1;justify-self:start}}
+.coordinates-row{display:flex;gap:10px;align-items:flex-end}.coordinates-row input{flex:1}.coordinates-row .secondary{margin-top:8px;padding:12px 14px}
+.field-note.warning{color:#8a5a1c}.field-note.success-note{color:#345f31}
+@media(max-width:720px){.coordinates-row{flex-direction:column;align-items:stretch}}

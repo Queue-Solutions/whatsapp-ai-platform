@@ -3,7 +3,7 @@ import {branchName,branchSeparator,branchTitle} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {branchData,productIntent,productQuestion,sourceRef,orderedBranchSources,numberedBranchLines} from './branch-dialogue';
 import {btcCatalog,btcBranchRecords} from './btc-branches';
-import {nearestIntent,normalizeIntent,locationWords,matchingBranches} from './branch-scope';
+import {nearestIntent,normalizeIntent,locationWords,branchMatches} from './branch-scope';
 import {distanceKm,point,coordinates,type LocationResolver} from './branch-location';
 import {replyLanguage} from './language';
 import {bareProductChoice,productPrompt} from './conversation-context';
@@ -210,23 +210,32 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   // global top-three distance list. Return every eligible branch registered in
   // that area, including equivalent names such as Tagamo3, Fifth Settlement and
   // New Cairo, before falling back to geographic ranking.
-  const areaMatches=context.type==='location'||coordinates(query)||/^https:\/\//.test(query)
-    ?[]:matchingBranches(query,candidates.map(candidate=>candidate.source));
-  if(areaMatches.length>1){
+  const found=context.type==='location'||coordinates(query)||/^https:\/\//.test(query)
+    ?{sources:[],tier:null}:branchMatches(query,candidates.map(candidate=>candidate.source));
+  const areaList=(areaMatches:KnowledgeSource[]):AgentDecision=>{
+    const one=areaMatches.length===1;
     const matchedIds=new Set(areaMatches.map(source=>source.id));
     const inArea=candidates.filter(candidate=>matchedIds.has(candidate.source.id));
     const serviceSources=[...(btc?.sources??[]),...(repair?.sources??[])];
     const intro=product==='btc'
-      ?ar?`بالنسبة لمنطقة ${query}، فروع منتجات BTC المسجلة فيها هي:`:`For ${query}, these are the registered BTC branches:`
+      ?ar?(one?`بالنسبة لمنطقة ${query}، فرع منتجات BTC المسجل فيها هو:`:`بالنسبة لمنطقة ${query}، فروع منتجات BTC المسجلة فيها هي:`)
+        :one?`For ${query}, this is the registered BTC branch:`:`For ${query}, these are the registered BTC branches:`
       :repair
-        ?ar?`بالنسبة لمنطقة ${query}، فروع الصيانة والعناية الفنية المسجلة فيها هي:`:`For ${query}, these are the registered maintenance branches:`
-        :ar?`بالنسبة لمنطقة ${query}، فروع المجوهرات المسجلة فيها هي:`:`For ${query}, these are the registered jewelry branches:`;
+        ?ar?(one?`بالنسبة لمنطقة ${query}، فرع الصيانة والعناية الفنية المسجل فيها هو:`:`بالنسبة لمنطقة ${query}، فروع الصيانة والعناية الفنية المسجلة فيها هي:`)
+          :one?`For ${query}, this is the registered maintenance branch:`:`For ${query}, these are the registered maintenance branches:`
+        :ar?(one?`بالنسبة لمنطقة ${query}، فرع المجوهرات المسجل فيها هو:`:`بالنسبة لمنطقة ${query}، فروع المجوهرات المسجلة فيها هي:`)
+          :one?`For ${query}, this is the registered jewelry branch:`:`For ${query}, these are the registered jewelry branches:`;
     const lines=numberedBranchLines(inArea.map(candidate=>branchTitle({...branchData(candidate.source),name:candidate.name},ar,candidate.name)));
     const footer=ar?'اكتب رقم الفرع أو اسمه لعرض العنوان الكامل ورابط الموقع'+(product==='btc'?' ورقم خدمة BTC.':'.')
       :'Type a branch number or name to receive its full address and location link'+(product==='btc'?' and BTC phone number.':'.');
     return {action:'answer',reason:'approved_knowledge',sources:[...new Map([...serviceSources,...inArea.map(candidate=>candidate.source)].map(source=>[source.id,source])).values()].map(sourceRef),
       text:[intro,lines.join('\n'),footer].join('\n\n')};
-  }
+  };
+  if(found.sources.length>1)return areaList(found.sources);
+  // One branch whose own name or city is the area is the answer even when its
+  // map location is missing or only estimated, rather than ranking it behind
+  // (or dropping it for) exactly located branches in other cities.
+  const ownArea=found.sources.length===1&&(found.tier==='name'||found.tier==='city')?found.sources[0]:null;
   // Bound outbound map lookups; missing/unmatched records remain part of the coverage check.
   const located=await Promise.all(candidates.slice(0,32).map(async entry=>{
     const data=branchData(entry.source)!;
@@ -252,18 +261,22 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
     }));
     for(const entry of fallback)if(entry){mapped.push(entry);approximate.add(entry.source.id);}
   }
+  if(ownArea&&(approximate.has(ownArea.id)||!mapped.some(entry=>entry.source.id===ownArea.id)))return areaList([ownArea]);
   const serviceSources=[...(btc?.sources??[]),...(repair?.sources??[])];
   if(!mapped.length)return {action:'answer',reason:'approved_knowledge',sources:[...serviceSources,...candidates.slice(0,32).map(c=>c.source)].map(sourceRef),text:ar
     ?'إحداثيات الفروع الدقيقة غير متاحة للمقارنة حاليًا، لذلك لا يمكنني تحديد الفرع الأقرب بدقة. اكتب اسم الفرع المطلوب لعرض عنوانه ورابط الموقع المتاح.'
     :'Confirmed branch coordinates are not available for an accurate comparison right now. Type a branch name and I can send its saved address and available location link.'};
   const pin=await locations.pin(query);
   const approvedArea=pin?null:approvedAreaOrigin(query,mapped);
-  const externalArea=pin||approvedArea?null:await locations.area(query,mapped.map(m=>m.position));
-  // Regions such as a coastline are not single map places. As a last resort,
-  // use the classifier's approximate centre of the grounded place, only when it
-  // lies near the business's own branches. It is reported as approximate.
-  const semanticArea=pin||approvedArea||externalArea||native||!evidencedPlace([text,...pending],originHint,query)?null:semanticCentre(originHint,mapped.map(m=>m.position),query);
-  const area=approvedArea??externalArea??semanticArea;
+  // The classifier's approximate centre of a place quoted from the customer's
+  // own words comes before the public geocoder: it understands Egyptian
+  // spellings, Franco-Arabic and regions such as a coast, while OpenStreetMap
+  // often lacks or duplicates those places. It is used only when it lies near
+  // the business's own branches, and the reply calls distances approximate.
+  const semanticArea=pin||approvedArea||native||!evidencedPlace([text,...pending],originHint,query)?null:semanticCentre(originHint,mapped.map(m=>m.position),query);
+  // Before the classifier has run (deferUnresolved), leave typed places to it.
+  const externalArea=pin||approvedArea||semanticArea||options.deferUnresolved?null:await locations.area(query,mapped.map(m=>m.position));
+  const area=approvedArea??semanticArea??externalArea;
   const origin=pin??area;
   if(!origin)return clarify(ar?'لم أتمكن من تحديد المنطقة بشكل مؤكد. أرسل موقعك عبر واتساب أو رابط دبوس Google Maps لأقارن المسافات بدقة.'
     :'I couldn’t identify the area unambiguously. Please share your WhatsApp location or a Google Maps pin so I can compare distances.');

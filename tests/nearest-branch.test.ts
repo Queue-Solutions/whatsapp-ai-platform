@@ -221,10 +221,10 @@ describe('location provider boundaries',()=>{
 });
 
 describe('semantic routing preserves raw nearest-branch locations',()=>{
-  it('passes a typed city to the area resolver unchanged',async()=>{
+  it('lets the classifier read a typed city first, then passes it to the area resolver unchanged',async()=>{
     const f=classifiedFixture('Find the nearest BTC branch to Obour city.');
     const result=await f.strategy.reply({...base,text:'Obour city',requestKey:'semantic-city',history:cityHistory});
-    expect(f.classifyIntent).not.toHaveBeenCalled();expect(f.locations.area).toHaveBeenCalledWith('Obour city',expect.any(Array));
+    expect(f.classifyIntent).toHaveBeenCalledOnce();expect(f.locations.area).toHaveBeenCalledOnce();expect(f.locations.area).toHaveBeenCalledWith('Obour city',expect.any(Array));
     expect(result.text).toContain('straight-line');expect(f.complete).not.toHaveBeenCalled();
   });
   it('passes native WhatsApp coordinates to the pin resolver unchanged',async()=>{
@@ -352,7 +352,8 @@ describe('regions and places the map service cannot resolve',()=>{
     ['اقرب فرع لمحافظة الشرقية','محافظة الشرقية','Sharqia Governorate',30.73,31.72],
   ])('uses the grounded approximate centre when the map has no single place: %s',async(text,evidence,query,latitude,longitude)=>{
     const f=regional(evidence,query,latitude,longitude),result=await f.strategy.reply({...base,text,requestKey:'region:'+text,history:[]});
-    expect(f.area).toHaveBeenCalled();expect(result.reason).toBe('approved_knowledge');
+    // The classifier's grounded estimate comes first, so the public geocoder is not asked.
+    expect(f.area).not.toHaveBeenCalled();expect(result.reason).toBe('approved_knowledge');
     expect(result.text).toMatch(/من مركز المنطقة تقريبًا|from the approximate area centre/);expect(result.text).not.toContain('OpenStreetMap');
     expect(f.complete).not.toHaveBeenCalled();
   });
@@ -396,5 +397,44 @@ describe('area geocoder accepts wider named places',()=>{
   it('treats a rate-limit page as no result instead of failing the reply',async()=>{
     const fetcher=vi.fn().mockResolvedValue(new Response('<html>Too many requests</html>',{status:200,headers:{'content-type':'text/html'}}));
     expect(await new GeoLocations(fetcher).area('Obour',[{latitude:30,longitude:31}])).toBeNull();
+  });
+});
+
+describe('branches without an exact map location',()=>{
+  const placed=(id:string,name:string,city:string,cityAr:string,mapsUrl:string,latitude='',longitude=''):KnowledgeSource=>({id,kind:'fact',label:id,updatedAt:'2026-12-10',
+    content:JSON.stringify({category:'branch',value:{name,city,cityAr,latitude,longitude,address:`${id} Road`,hours:'10-10',mapsUrl}})});
+  // Modern Google share links open a place page without coordinates.
+  const placeOnly='https://www.google.com/maps/place/Branch/data=!4m2!3m1!1s0x14f5c5d52385eaf9:0x963e4a2ba9857ab4';
+  const sources=[placed('korba','IRAM Korba','Heliopolis','مصر الجديدة','https://maps.google.com/?q=30.0893,31.3279'),
+    placed('arkan','IRAM Arkan','6th of October City','6 أكتوبر','https://maps.google.com/?q=30.0213,31.0048'),
+    placed('alex','IRAM Alex','Alexandria','الإسكندرية',placeOnly),placed('mansoura','IRAM Mansoura','Mansoura','المنصورة',placeOnly),
+    placed('stars','TJH City Stars','Nasr City','مدينة نصر',placeOnly,'30.0731','31.3456')];
+  const resolver=()=>({pin:vi.fn(async(text:string)=>coordinates(text)),area:vi.fn(async()=>null)}) satisfies LocationResolver;
+  const ask=(text:string,locations:LocationResolver,hint:{evidence:string;query:string;latitude:number;longitude:number}|null=null)=>
+    nearestBranchReply({type:'text',text,tenantId:'t',conversationId:'c',history:[]},sources,locations,'jewelry',hint,{classified:true});
+  it.each([
+    ['What is the nearest branch to Alexandria?','IRAM Alex','For Alexandria, this is the registered jewelry branch:'],
+    ['nearest branch to Mansoura','IRAM Mansoura','For Mansoura, this is the registered jewelry branch:'],
+    ['اقرب فرع للمنصورة','IRAM Mansoura','فرع المجوهرات المسجل فيها هو:'],
+  ])('answers with the one branch in the customer’s own city instead of ranking far branches: %s',async(text,branch,intro)=>{
+    const result=await ask(text,resolver());
+    expect(result?.text).toContain(intro);expect(result?.text).toContain(branch);
+    expect(result?.text).not.toMatch(/IRAM Arkan|IRAM Korba|km|كم/);
+  });
+  it('ranks by distance when the branch in that city has saved coordinates',async()=>{
+    const result=await ask('nearest branch to Nasr City',resolver());
+    expect(result?.text).toMatch(/^The nearest jewelry branch/);expect(result?.text).toContain('1. TJH City Stars');
+  });
+  it('places a customer by the classifier’s grounded estimate before asking the public geocoder',async()=>{
+    const locations={pin:vi.fn(async(text:string)=>coordinates(text)),area:vi.fn(async(text:string)=>/tagamo|cairo/i.test(text)?{label:'Wrong place',latitude:22,longitude:31}:null)};
+    const result=await ask('nearest branch to Tagamo3',locations,{evidence:'Tagamo3',query:'New Cairo',latitude:30.03,longitude:31.47});
+    // Only the unpinned branches' own cities may be looked up, never the customer's place.
+    expect(locations.area.mock.calls.map(call=>call[0])).toEqual(['Alexandria','Mansoura']);expect(result?.text).toContain('from the approximate area centre');
+    expect(result?.text).toContain('1. TJH City Stars');
+  });
+  it('uses the public geocoder only when the classifier gave no estimate',async()=>{
+    const locations={pin:vi.fn(async(text:string)=>coordinates(text)),area:vi.fn(async()=>({label:'Zamalek',latitude:30.06,longitude:31.22}))};
+    const result=await ask('nearest branch to Zamalek',locations);
+    expect(locations.area).toHaveBeenCalledWith('Zamalek',expect.any(Array));expect(result?.text).toContain('OpenStreetMap');
   });
 });
