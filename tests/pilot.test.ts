@@ -377,6 +377,32 @@ describe('durable pilot guards',()=>{
   await db.query("select public.finish_manual_reply('b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2','needs_review',null,'network_outcome_unknown')");
   await expect(send('c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3')).rejects.toThrow('Survey already sent');
  });
+ it('forgets surveys and their ratings when staff reset the conversation, so a new survey can be sent at once',async()=>{
+  await authorize();const c=await selectedTurn();
+  const first='d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4',second='e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5',third='f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6';
+  const send=(id:string)=>rows<{v:{state:string}}>("select public.prepare_satisfaction_survey($1,$2,$3,'en','Synthetic survey question','9100',$4) as v",[owner,c.id,id,[phone]]);
+  const answer=(id:string,provider:string)=>rows<{v:boolean}>("select public.record_survey_response('9100',$1,$2,null,$3,1) as v",[provider,phone,id]);
+  const reset=async(user:string)=>{
+   const [{version}]=await rows<{version:string}>('select updated_at::text as version from public.conversations where id=$1',[c.id]);
+   await db.query("select set_config('request.jwt.claim.sub',$1,false)",[user]);await db.exec('set role authenticated');
+   try{await db.query('select public.reset_conversation_context($1,$2)',[c.id,version]);}finally{await db.exec('reset role');}
+  };
+  await send(first);await db.query("select public.finish_manual_reply($1,'sent','wamid.synthetic-reset-survey',null)",[first]);
+  expect((await answer(first,'tap-before-reset'))[0].v).toBe(true);
+  await expect(send(second)).rejects.toThrow('Survey already sent');
+  // Someone without inbox access cannot reset, so the survey limit stays.
+  await expect(reset(viewer)).rejects.toThrow('access denied');
+  expect(await rows('select id from public.satisfaction_surveys where conversation_id=$1',[c.id])).toHaveLength(1);
+  await reset(owner);
+  expect(await rows('select id from public.satisfaction_surveys where conversation_id=$1',[c.id])).toEqual([]);
+  // The transcript, including the survey message, is kept.
+  expect(await rows("select id from public.messages where conversation_id=$1 and message_type='interactive'",[c.id])).toHaveLength(1);
+  // A late tap on the forgotten survey is ignored; a new survey goes out within the same 24 hours.
+  expect((await answer(first,'tap-after-reset'))[0].v).toBe(false);
+  expect((await send(second))[0].v.state).toBe('new');
+  await expect(send(third)).rejects.toThrow('Survey already sent');
+  expect(await rows('select id,score from public.satisfaction_surveys where conversation_id=$1',[c.id])).toEqual([{id:second,score:null}]);
+ });
  it('waits for a quick burst before answering, ignores reactions, and drops a reply when the customer wrote again',async()=>{
   await authorize(true,[phone]);await selectedTurn('burst-first');
   const claimSettled=async(ms:number)=>(await rows<{id:string;lease_token:string;inbound_message_id:string}>("select * from public.claim_message_job('9100',$1)",[ms]))[0];

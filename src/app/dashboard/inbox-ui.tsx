@@ -179,11 +179,11 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
   }
   async function resetContext(){
     const draftWarning=text||photo||faqDirty?' Your unsaved reply or FAQ changes will also be discarded.':'';
-    if(!window.confirm(`Reset the agent context? Previous messages will remain visible, but the AI will no longer use them.${draftWarning}`))return;
+    if(!window.confirm(`Reset the agent context? Previous messages will remain visible, but the AI will no longer use them. Any survey rating is deleted, and you can send a new survey right away.${draftWarning}`))return;
     setBusy(true);onWorking(true);setError('');setNotice('');
     try{
       await repository.resetContext(c);setText('');setPhoto(null);setAttempt(null);setFaqTarget(null);setFaqDirty(false);
-      setNotice('Agent context reset. The existing transcript is preserved, and the next customer message will be treated as a new conversation.');
+      setSurvey(null);setNotice('Agent context reset. The existing transcript is preserved, the survey rating is cleared, and the next customer message will be treated as a new conversation.');
       onRefresh();setReload(n=>n+1);
     }catch(e){setError((e as Error).message);onRefresh();}finally{setBusy(false);onWorking(false);}
   }
