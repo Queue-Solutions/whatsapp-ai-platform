@@ -5,7 +5,7 @@ import {btcBranchReply,btcCatalog,btcBranchRecords} from './btc-branches';
 import {technicalFailure,recoverableFailure,RECOVERY_FALLBACK_REASON} from './recovery';
 import {hasUnsupportedLink,offeredLinks} from './approved-links';
 import {surveyThanks} from '../surveys/survey';
-import {explicitProduct,needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext} from './branch-dialogue';
+import {explicitProduct,needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext,selectionNumber} from './branch-dialogue';
 import {resolveContinuation,isProductChoiceContinuation,isShortAcceptance} from './conversation-context';
 import {unsolicitedBranches,scopeClarification,branchScope,normalizeIntent,matchingBranches} from './branch-scope';
 import { detectAttention, summarizeAttention } from './attention-detection';
@@ -28,6 +28,7 @@ import {buildIntentRequest,catalogFingerprint,contextForIntent,isStoredIntentDec
 import {branchOpenNowReply} from './branch-hours';
 import {branchServicesReply} from './branch-services';
 import {isProductDifferenceFollowUp} from './product-explanation';
+import {sharedBranchDetailReply} from './shared-branch-detail';
 export type SourceLoader = (tenant: string) => Promise<KnowledgeSource[]>;
 export function fallback(context: MessageContext, reason: string, action: AgentDecision['action'] = 'unavailable'): AgentDecision {
   const ar = customerLanguage(context) === 'ar';
@@ -118,6 +119,16 @@ function displayedSelectionReply(context:MessageContext,sources:KnowledgeSource[
   const ar=customerLanguage(context)==='ar';
   return {...detail,text:`${detail.text}\n\n${ar?'مواعيد الصيانة':'Maintenance hours'}: ${ar?arabicSchedule(entry.hours):entry.hours}`};
 }
+const comparable=(text:string)=>plainNames(text).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+/** A reply that would resend the previous assistant message for a new customer message. */
+function repeatsLastReply(context:MessageContext,decision:AgentDecision){
+  if(!['answer','clarify'].includes(decision.action)||decision.followUp||decision.reason.startsWith('social_')||!decision.text.trim())return false;
+  const text=context.text??'';
+  // Picking the same number again, or "ok"/"yes", may legitimately get the same reply.
+  if(selectionNumber(text)!=null||isShortAcceptance(text))return false;
+  const last=[...(context.history??[])].reverse().find(message=>message.role==='assistant')?.content??'';
+  return !!last.trim()&&comparable(last)===comparable(decision.text);
+}
 export class GroundedStrategy implements ReplyStrategy {
   constructor(private loadSources: SourceLoader, private ledger: UsageLedger, private provider: ModelProvider,
     private purpose: 'whatsapp'|'acceptance' = 'whatsapp', private locations:LocationResolver=defaultLocations,
@@ -137,6 +148,12 @@ export class GroundedStrategy implements ReplyStrategy {
     if(technicalFailure(decision.reason)){
       const recovery=safeRecoveryFallback(resolved);
       return {...recovery,...(decision.usage?{usage:decision.usage}:{}),text:formatBusinessReply(recovery.text)};
+    }
+    // Never answer a new message with a verbatim copy of the previous reply
+    // (for example a branch block resent for a question about that branch).
+    if(repeatsLastReply(resolved,decision)){
+      const fresh=await this.generate(resolved,undefined,0,true);
+      if(['answer','clarify'].includes(fresh.action)&&!technicalFailure(fresh.reason)&&!repeatsLastReply(resolved,fresh))decision=fresh;
     }
     let followUp=decision;
     if(!decision.followUp&&(decision.action==='handoff'||decision.reason==='missing_business_information')){
@@ -180,7 +197,7 @@ export class GroundedStrategy implements ReplyStrategy {
       return null;
     }
   }
-  private async generate(context: MessageContext, recoveryReason?:string, recoveryAttempt=0): Promise<AgentDecision> {
+  private async generate(context: MessageContext, recoveryReason?:string, recoveryAttempt=0, fresh=false): Promise<AgentDecision> {
     if (context.eligible === false) return fallback(context, 'ineligible', 'suppress');
     const careerIntent=isCareerEnquiry(context.text??'');
     // Reactions and stickers are acknowledgements, not questions: stay quiet
@@ -250,23 +267,23 @@ export class GroundedStrategy implements ReplyStrategy {
     // When the place cannot be resolved locally, defer to the semantic pass
     // below (it may correct spelling or locate a wider region) before asking.
     const nearestContinuation=!knowledgeUnavailable&&continuesNearestBranch(context);
-    if(nearestContinuation){
+    if(nearestContinuation&&!fresh){
       const contextualNearest=await nearestBranchReply(context,sources,this.locations,null,null,{deferUnresolved:!!this.provider.classifyIntent});
       if(contextualNearest)return contextualNearest;
     }
     // A displayed number is structured conversation state, not a fresh intent
     // for the classifier to reinterpret. Resolve every numeric follow-up against
     // the latest retained directory, including the second, third, or later pick.
-    const displayed=knowledgeUnavailable?null:displayedBranchSelection(context,sources);
+    const displayed=knowledgeUnavailable||fresh?null:displayedBranchSelection(context,sources);
     if(displayed){
       const selected=displayedSelectionReply(context,sources,displayed);
       if(selected)return selected;
     }
-    if(!knowledgeUnavailable){
+    if(!knowledgeUnavailable&&!fresh){
       const services=branchServicesReply(context,sources);if(services)return services;
     }
     // A product choice answering our own branch-routing question is deterministic context, not a new support intent.
-    if(!knowledgeUnavailable&&!nearestContinuation&&isProductChoiceContinuation(context)){
+    if(!knowledgeUnavailable&&!fresh&&!nearestContinuation&&isProductChoiceContinuation(context)){
       const branchDirectory=directJewelryDirectory(context,sources);if(branchDirectory)return branchDirectory;
       const branchDetail=directBranchDetail(context,sources);if(branchDetail)return branchDetail;
     }
@@ -283,7 +300,7 @@ export class GroundedStrategy implements ReplyStrategy {
     // The customer is answering our own nearest-branch question. Finish that
     // request with the semantic origin unless the classifier confidently found
     // a different purpose (for example asking for a person instead).
-    if(nearestContinuation&&(!useClassification||['nearest_branch','branch','ambiguous'].includes(useClassification.intent))){
+    if(nearestContinuation&&!fresh&&(!useClassification||['nearest_branch','branch','ambiguous'].includes(useClassification.intent))){
       const nearest=await nearestBranchReply(context,sources,this.locations,classifiedProduct,classifiedOrigin,{classified:true});
       if(nearest)return nearest;
     }
@@ -326,7 +343,12 @@ export class GroundedStrategy implements ReplyStrategy {
     // Let the grounded answer model review the request alongside relevant approved
     // knowledge. It can still ask one clarification when the request is genuinely
     // unclear, while broad but valid questions are no longer blocked from their FAQ.
-    if(useClassification?.intent==='branch'&&useClassification.branchMode==='detail'&&!useClassification.branchLabels.length)return scopeClarification(context);
+    // A detail question without a branch: answer it when the detail is shared
+    // by the branches offering that service, and ask which branch otherwise.
+    if(useClassification?.intent==='branch'&&useClassification.branchMode==='detail'&&!useClassification.branchLabels.length){
+      const shared=knowledgeUnavailable?null:sharedBranchDetailReply(context,sources,useClassification.branchDetail,classifiedProduct??latestServiceContext(context));
+      return shared??scopeClarification(context,true);
+    }
     if(!useClassification){
       const attention=detectAttention(context.text);
       if(attention)return {...fallback(context,attention,'handoff'),attentionSummary:summarizeAttention(context.text,attention)};
@@ -337,25 +359,29 @@ export class GroundedStrategy implements ReplyStrategy {
       : 'No approved business information is published for the assistant. Review the customer’s question and add the required information.');
     const available = sources;
     const career=careerFaqReply(context,available);if(career)return career;
-    const openNow=branchOpenNowReply(routed,available,this.clock(),context.text);if(openNow)return openNow;
-    const repair=repairFaqReply(context,available,useClassification?.intent==='repair');if(repair)return repair;
-    const links=offeredLinks(context,available,useClassification?.intent==='online_links');if(links)return links;
-    // "Which branches?" right after a maintenance question means maintenance
-    // branches, even when an older turn mentioned BTC or jewelry.
-    if(branchScope(routed,available)==='directory'&&latestServiceContext(context)==='maintenance'&&useClassification?.intent!=='nearest_branch'
-      &&!matchingBranches(context.text??'',available).length){
-      const maintenance=repairFaqReply(routed,available,true);if(maintenance)return maintenance;
+    // Template replies are skipped when one of them would have repeated the
+    // previous message: the model then answers the new question directly.
+    if(!fresh){
+      const openNow=branchOpenNowReply(routed,available,this.clock(),context.text);if(openNow)return openNow;
+      const repair=repairFaqReply(context,available,useClassification?.intent==='repair');if(repair)return repair;
+      const links=offeredLinks(context,available,useClassification?.intent==='online_links');if(links)return links;
+      // "Which branches?" right after a maintenance question means maintenance
+      // branches, even when an older turn mentioned BTC or jewelry.
+      if(branchScope(routed,available)==='directory'&&latestServiceContext(context)==='maintenance'&&useClassification?.intent!=='nearest_branch'
+        &&!matchingBranches(context.text??'',available).length){
+        const maintenance=repairFaqReply(routed,available,true);if(maintenance)return maintenance;
+      }
+      if(needsProductQuestion(routed,available))return productQuestion(context);
+      // Native coordinates and Maps URLs remain verbatim. A typed-area correction
+      // is accepted only through the evidence-grounded validation in the resolver.
+      const nearest=await nearestBranchReply(context,available,this.locations,classifiedProduct,classifiedOrigin,{classified:classifiedNearest});if(nearest)return nearest;
+      // Preserve the customer's current area wording. Product intent can still be
+      // inherited from history, while a classifier rewrite must not broaden a
+      // Tagamo3/New Cairo request back into the complete BTC directory.
+      const btcReply=btcBranchReply(routed,available,{availability:useClassification?.intent==='product_enquiry'});if(btcReply)return btcReply;
+      const branchDirectory=directJewelryDirectory(routed,available);if(branchDirectory)return branchDirectory;
+      const branchDetail=directBranchDetail(routed,available);if(branchDetail)return branchDetail;
     }
-    if(needsProductQuestion(routed,available))return productQuestion(context);
-    // Native coordinates and Maps URLs remain verbatim. A typed-area correction
-    // is accepted only through the evidence-grounded validation in the resolver.
-    const nearest=await nearestBranchReply(context,available,this.locations,classifiedProduct,classifiedOrigin,{classified:classifiedNearest});if(nearest)return nearest;
-    // Preserve the customer's current area wording. Product intent can still be
-    // inherited from history, while a classifier rewrite must not broaden a
-    // Tagamo3/New Cairo request back into the complete BTC directory.
-    const btcReply=btcBranchReply(routed,available);if(btcReply)return btcReply;
-    const branchDirectory=directJewelryDirectory(routed,available);if(branchDirectory)return branchDirectory;
-    const branchDetail=directBranchDetail(routed,available);if(branchDetail)return branchDetail;
     // A straightforward return/exchange/refund request is a policy workflow, not
     // a complaint. Restrict its evidence to the approved returns FAQ so an
     // unrelated record cannot outrank the policy or reopen personal follow-up.
@@ -370,9 +396,9 @@ export class GroundedStrategy implements ReplyStrategy {
       : fallback(context,'knowledge_selection_empty');
     let request: string;
     const answerClassification=useClassification?.intent==='ambiguous'?undefined:useClassification??undefined;
-    try { request = buildRequest(routed, sources, selection.coverage,recoveryReason,recoveryAttempt,answerClassification,context.text); } catch { return fallback(context, 'context_too_large'); }
+    try { request = buildRequest(routed, sources, selection.coverage,recoveryReason,recoveryAttempt,answerClassification,context.text,fresh); } catch { return fallback(context, 'context_too_large'); }
     // Each attempt has a stable, separately budgeted key. Replayed jobs reuse all attempts.
-    const reservation = await this.ledger.reserve(context.tenantId, recoveryAttempt?`${context.requestKey}:recovery:${recoveryAttempt}`:context.requestKey, this.purpose);
+    const reservation = await this.ledger.reserve(context.tenantId, recoveryAttempt?`${context.requestKey}:recovery:${recoveryAttempt}`:fresh?`${context.requestKey}:fresh`:context.requestKey, this.purpose);
     if (reservation.status === 'completed') {
       const decision = reservation.decision;
       if (!isAgentDecision(decision)||!sourcesCurrent(decision, available)) return fallback(context, 'cached_knowledge_changed');

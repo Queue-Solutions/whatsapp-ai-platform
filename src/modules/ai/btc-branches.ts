@@ -135,6 +135,15 @@ function details(context:MessageContext,catalog:BtcCatalog,entry:BtcEntry,source
 }
 function detailsForEntries(context:MessageContext,catalog:BtcCatalog,entries:BtcEntry[],sources:KnowledgeSource[],availability=false):AgentDecision {
   const ar=branchReplyArabic(context),refs=[...catalog.sources];entries=orderedEntries(entries,sources);
+  // The customer already has this branch's details: answer the yes/no
+  // question itself instead of sending the same block again.
+  const lastAssistant=[...(context.history??[])].reverse().find(message=>message.role==='assistant')?.content??'';
+  if(availability&&entries.length===1&&lastAssistant.includes(entries[0].phone)&&!serviceDetailFollowUp(context.text??'')){
+    const records=btcBranchRecords(entries[0],sources),name=entryName(entries[0],sources,ar);
+    return {action:'answer',reason:'approved_knowledge',sources:[...new Map([...catalog.sources,...records].map(source=>[source.id,source])).values()].map(sourceRef),
+      text:ar?`أيوه، ${name} فيه خدمة منتجات BTC (السبائك والجنيهات الذهب). للتأكد من الأوزان المتوفرة والأسعار حاليًا، تقدر تكلم خدمة BTC في الفرع على ${entries[0].phone}.`
+        :`Yes — ${name} offers our BTC products (gold bars and gold coins). To check the weights in stock and current prices, call the branch’s BTC service on ${entries[0].phone}.`};
+  }
   const blocks=entries.map(entry=>{
     const matches=btcBranchRecords(entry,sources),record=matches.length===1?matches[0]:null,data=record?branchData(record):null;
     if(record)refs.push(record);
@@ -154,7 +163,10 @@ function detailsForEntries(context:MessageContext,catalog:BtcCatalog,entries:Btc
   ].filter(Boolean).join('\n\n')};
 }
 
-const availabilityQuestion=(text:string)=>/\b(?:do|does|is|are|have|has|offer|available|provide|carry)\b.{0,60}\b(?:btc|bullion)\b|\b(?:btc|bullion)\b.{0,60}\b(?:available|service|there)\b|(?:هل|فيه|عندكم|متاح|موجود).{0,50}(?:btc|سبائك)|(?:btc|سبائك).{0,50}(?:متاح|موجود|خدمه)/.test(normalizeIntent(text));
+// "Do they have gold bars and coins there?" asks whether a branch offers the
+// products, in any wording (عندهم، متوفر، بيبيعوا، do they sell, …).
+const availabilityWords=/\b(?:do|does|is|are|have|has|offer|offers|available|provide|carry|sell|sells|stock)\b|(?:^|\s)(?:هل|فيه|في\s+عندهم|عندكم|عندهم|عنده|عندك|متاح|متاحه|متوفر|متوفره|موجود|موجوده|بيبيع|بيبيعوا|بتبيع|بتبيعوا|بيقدم|بتقدم)(?=\s|$|[?؟])/;
+const availabilityQuestion=(text:string)=>{const t=normalizeIntent(text);return bullionPattern.test(t)&&availabilityWords.test(t);};
 const currentBranchFollowUp=(text:string)=>/\b(?:this|that|same)\s+(?:branch|store)\b|\b(?:it|there)\b|(?:الفرع ده|هذا الفرع|نفس الفرع|عنده|فيه)/.test(normalizeIntent(text));
 const serviceDetailFollowUp=(text:string)=>/\b(?:btc|bullion)?\s*(?:phone|number|hours|details)\b|(?:رقم|تليفون|مواعيد|تفاصيل).{0,25}(?:btc|سبائك)?/.test(normalizeIntent(text));
 function unavailableAtBranch(context:MessageContext,catalog:BtcCatalog,branch:KnowledgeSource):AgentDecision {
@@ -196,7 +208,7 @@ function btcUnavailableHere(context:MessageContext,catalog:BtcCatalog,sources:Kn
 }
 
 /** Directory and branch-detail replies are constructed from source fields; the model cannot add branches or swap phones. */
-export function btcBranchReply(context:MessageContext,sources:KnowledgeSource[]):AgentDecision|null {
+export function btcBranchReply(context:MessageContext,sources:KnowledgeSource[],options:{availability?:boolean}={}):AgentDecision|null {
   if(productIntent(context)!=='btc')return null;
   const scope=branchScope(context,sources),catalog=btcCatalog(sources);
   const goldCoins=goldCoinRequest(context.text??'');
@@ -208,7 +220,7 @@ export function btcBranchReply(context:MessageContext,sources:KnowledgeSource[])
   if(focusedProduct)return null;
   if(scope==='none'&&!named.length&&!requestedRecords.length&&!contextualRecords.length&&!goldCoins)return null;
   if(!catalog||!catalog.entries.length)return knowledgeGap(context,'No complete per-branch BTC service settings are enabled. Review the BTC switches, working hours and phone numbers in Branches before directing this customer.');
-  const asksAvailability=availabilityQuestion(context.text??'');
+  const asksAvailability=options.availability||availabilityQuestion(context.text??'');
   // A branch or area named in the latest message is current evidence. Only
   // without one may a follow-up such as "is it there?" refer to the branch
   // discussed earlier (Arabic "فيه" also means "is there", e.g. "فيه فروع في

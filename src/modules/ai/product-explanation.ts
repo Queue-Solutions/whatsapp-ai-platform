@@ -10,7 +10,16 @@ const explanation=/\b(?:what (?:is|does)|what's|meaning of|mean|define|explain|d
 export function isProductExplanationRequest(text:string):boolean {
   const normalized=normalize(text);
   if(!btc.test(normalized))return false;
-  const definition=/\b(?:what (?:is|does)|what's|meaning of|define|explain)\b.{0,24}\bbtc\b|\bbtc\b.{0,24}\b(?:mean|means)\b|(?:يعني ايه|يعني ماذا|ما معني|ما معنى|ايه|ما هو|ما هي|اشرح).{0,18}\bbtc\b|\bbtc\b.{0,18}(?:يعني|معني|معنى)/.test(normalized);
+  // A definition asks about the product itself ("what is BTC?", "يعني ايه
+  // BTC؟"). A question word followed by another subject ("ايه فروع ال BTC؟" =
+  // which BTC branches, "what are the BTC hours?") is a branch or service
+  // question and must reach the classifier.
+  const subject=String.raw`(?:the\s+|a\s+|your\s+|ال\s*)?(?:btc|bullion)(?:\s+(?:products?|service|منتجات))?`;
+  const end=String.raw`\s*(?:ده|دي|دا|exactly|again)?\s*[.!?؟،,]*\s*$`;
+  const definition=new RegExp(String.raw`(?:^|\s)(?:what(?:'s|\s+is|\s+are)|meaning\s+of|define|explain)\s+${subject}${end}`).test(normalized)
+    ||new RegExp(String.raw`(?:^|\s)what\s+does\s+${subject}\s+(?:mean|stand\s+for)${end}`).test(normalized)
+    ||new RegExp(String.raw`(?:^|\s)(?:يعني\s+ايه|يعني\s+ماذا|ما\s+معني|ما\s+معنى|ايه|ما\s+هو|ما\s+هي|ما\s+هي\s+منتجات|اشرح(?:\s+لي)?)(?:\s+(?:هو|هي|هما|منتجات))?\s+${subject}${end}`).test(normalized)
+    ||new RegExp(String.raw`(?:^|\s)${subject}\s*(?:ده|دي|دا)?\s*(?:يعني(?:\s+ايه)?|معناها?\s+ايه|معني|معنى|\b(?:means?|meaning)\b)${end}`).test(normalized);
   return definition||(jewelry.test(normalized)&&explanation.test(normalized));
 }
 

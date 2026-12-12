@@ -149,8 +149,8 @@ export function unsolicitedBranches(context:MessageContext,decision:Pick<AgentDe
   const named=branchSources.filter(s=>{try{const d=JSON.parse(s.content);const name=String(d.value?.name??'');const nameAr=String(d.value?.nameAr??'');const address=String(d.value?.address??'');const text=normalizeIntent(plainNames(decision.text));return [name,nameAr,address].some(v=>v.length>4&&text.includes(normalizeIntent(v)));}catch{return false;}});
   return scope==='none'?(lines.length>0||cited.length>0||named.length>0):(lines.length>1||named.length>1||(cited.length>1&&decision.text.length>500));
 }
-export function scopeClarification(context:MessageContext):AgentDecision {
-  const ar=customerLanguage(context)==='ar',branchRelated=branchScope(context)==='detail';
+export function scopeClarification(context:MessageContext,knownBranchQuestion=false):AgentDecision {
+  const ar=customerLanguage(context)==='ar',branchRelated=knownBranchQuestion||branchScope(context)==='detail';
   return {action:'clarify',reason:'reply_scope_clarification',sources:[],text:branchRelated
     ? ar?'تقصد أي فرع؟ اكتب اسم الفرع أو المنطقة وسأساعدك مباشرة.':'Which branch do you mean? Share its name or area and I’ll help directly.'
     : ar?'يسعدني مساعدتك. هل استفسارك عن المجوهرات، أو منتجات BTC، أو الفروع، أو خدمة أخرى من IRAM؟':'I’ll be happy to help. Is your enquiry about jewelry, BTC, branches, or another IRAM service?'};

@@ -171,3 +171,11 @@ Every new ticket (callback request, complaint, unanswered question) adds the bra
 - the one branch named in their latest message or the last few turns.
 
 When several branches match, none is guessed. The classifier is also told to name the item and branch in its summary.
+
+## Service-wide questions and repeated replies (2026-12-12)
+
+- **A detail question that names no branch** ("مواعيد ال BTC ايه؟", "what time do you open?", "maintenance hours?") is answered from the branches that offer that service. If they all share the value, the reply gives it once. If two or three groups differ (for example the Hurghada branches), the reply lists each group. The assistant asks "which branch?" only when the detail really is branch-specific (BTC phone numbers, addresses, many different hours). Code: `src/modules/ai/shared-branch-detail.ts`.
+- **"What is BTC?" detection** now requires the question to be about BTC itself. "ايه فروع ال BTC؟" (which BTC branches?) and "what is the BTC phone number?" go to the classifier like any other question. Before, they skipped it, reached the answer model as a definition question and could open a personal follow-up.
+- **Availability at the branch just shown** ("عندهم سبايك وجنيهات دهب؟", "do they sell gold coins there?") gets a short yes or no with the branch's BTC phone for stock and prices. It does not resend the detail block. The classifier's `product_enquiry` intent counts as an availability question, so new wordings work without new regexes.
+- **No verbatim repeats.** If a template reply would be identical to the previous assistant message for a new customer message, the answer model writes a fresh reply instead. It uses a separate `:fresh` ledger key and an instruction not to repeat. Picking the same number again or saying "ok" may still repeat. If the fresh attempt fails, the original reply is kept.
+- `tests/fixtures/iram-catalog.ts` mirrors the IRAM catalog shape (with fictional phones) so real conversations can be replayed in tests.
