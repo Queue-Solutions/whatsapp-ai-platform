@@ -163,6 +163,16 @@ describe('human touches',()=>{
     expect(arabicSchedule(btcHours)).toBe('يوميًا من 12:00 ظهرًا إلى 8:30 مساءً، ما عدا الجمعة من 2:00 مساءً إلى 8:30 مساءً.');
     expect(arabicSchedule(general)).toBe('من السبت إلى الخميس: 11:00 صباحًا إلى 10:00 مساءً، الجمعة: 2:00 مساءً إلى 10:00 مساءً');
     expect(arabicSchedule('Open by appointment only')).toBe('Open by appointment only');
+    // Other common ways of writing a schedule, with times kept exactly.
+    for(const [english,arabic] of [
+      ['Daily from 10:00 AM to 10:00 PM, except Sunday (weekly day off)','يوميًا من 10:00 صباحًا إلى 10:00 مساءً، ما عدا يوم الأحد (إجازة أسبوعية)'],
+      ['Sat - Thu: 11am - 11pm, Fri: 2pm - 11pm','من السبت إلى الخميس: 11 صباحًا إلى 11 مساءً، الجمعة: 2 مساءً إلى 11 مساءً'],
+      ['Monday to Friday 9:00 AM – 5:00 PM; Saturday and Sunday closed','من الاثنين إلى الجمعة 9:00 صباحًا إلى 5:00 مساءً؛ السبت والأحد مغلق'],
+      ['Sun–Thu 10:00-22:00, Fri closed','من الأحد إلى الخميس 10:00 إلى 22:00، الجمعة مغلق'],
+      ['Every day 10 AM to midnight','يوميًا 10 صباحًا إلى 12 منتصف الليل'],['Open 24 hours','مفتوح 24 ساعة'],
+    ])expect(arabicSchedule(english)).toBe(arabic);
+    // Anything it cannot fully translate stays exactly as approved.
+    expect(arabicSchedule('Ramadan: 8 PM to 2 AM')).toBe('Ramadan: 8 PM to 2 AM');
   });
 });
 

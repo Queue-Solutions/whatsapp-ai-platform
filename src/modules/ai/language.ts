@@ -42,16 +42,22 @@ export function withCustomerLanguage<T extends MessageContext>(context:T):T {
  * remain, the original approved text is returned unchanged.
  */
 export function arabicSchedule(value:string):string {
+  const day=(name:string)=>({sat:'السبت',sun:'الأحد',mon:'الاثنين',tue:'الثلاثاء',wed:'الأربعاء',thu:'الخميس',fri:'الجمعة'} as Record<string,string>)[name.slice(0,3).toLowerCase()];
+  const days=String.raw`\b(?:saturday|sunday|monday|tuesday|wednesday|thursday|friday|sat|sun|mon|tues?|wed|thu(?:rs?)?|fri)\b\.?`;
   const translated=value.trim()
-    .replace(/\bdaily from\b/gi,'يوميًا من')
-    .replace(/\bsaturday to thursday\b/gi,'من السبت إلى الخميس')
-    .replace(/,?\s*except sunday\s*\(weekly day off\)/gi,'، ما عدا يوم الأحد (إجازة أسبوعية)')
+    .replace(/\b(?:daily|every\s*day)(?:\s+from)?\b/gi,match=>/from/i.test(match)?'يوميًا من':'يوميًا')
+    .replace(/,?\s*except\s+(\w+)\s*\(weekly day off\)/gi,(_,name:string)=>`، ما عدا يوم ${day(name)??name} (إجازة أسبوعية)`)
     .replace(/,?\s*(?:and|except)\s+friday from\b/gi,(match)=>/except/i.test(match)?'، ما عدا الجمعة من':'، والجمعة من')
-    .replace(/\s*\|\s*friday\s*:/gi,'، الجمعة:')
-    .replace(/\bfriday\b/gi,'الجمعة').replace(/\bsunday\b/gi,'الأحد').replace(/\bsaturday\b/gi,'السبت').replace(/\bthursday\b/gi,'الخميس')
-    .replace(/\bfrom\b/gi,'من').replace(/\bto\b/gi,'إلى')
-    .replace(/\b12:(\d\d)\s*PM\b/gi,'12:$1 ظهرًا').replace(/\bPM\b/gi,'مساءً').replace(/\bAM\b/gi,'صباحًا')
-    .replace(/\s*[–—]\s*/g,' إلى ')
-    .replace(/,/g,'،').replace(/\s{2,}/g,' ').replace(/\s+([،.])/g,'$1').replace(/،\s*،/g,'،').trim();
+    .replace(/\s*\|\s*/g,'، ')
+    // A day range: "Saturday to Thursday", "Sat - Thu", "from Sat until Thu".
+    .replace(new RegExp(String.raw`(?:\bfrom\s+)?(${days})\s*(?:to|until|till|-|–|—)\s*(${days})`,'gi'),(_,first:string,last:string)=>`من ${day(first)} إلى ${day(last)}`)
+    .replace(new RegExp(days,'gi'),name=>day(name)??name)
+    .replace(/\b(?:closed|off)\b/gi,'مغلق').replace(/\(?\bweekly day off\b\)?/gi,'(إجازة أسبوعية)').replace(/\bday off\b/gi,'إجازة')
+    .replace(/\bexcept\b/gi,'ما عدا').replace(/\band\s+/gi,'و').replace(/\b24\s*hours\b/gi,'24 ساعة').replace(/\bopen\b/gi,'مفتوح')
+    .replace(/\bnoon\b/gi,'12 ظهرًا').replace(/\bmidnight\b/gi,'12 منتصف الليل')
+    .replace(/\bfrom\b/gi,'من').replace(/\b(?:to|until|till)\b/gi,'إلى')
+    .replace(/\b(12(?::\d\d)?)\s*(?:PM|p\.m\.)/gi,'$1 ظهرًا').replace(/(\d)\s*(?:PM|p\.m\.)/gi,'$1 مساءً').replace(/(\d)\s*(?:AM|a\.m\.)/gi,'$1 صباحًا')
+    .replace(/\s*[–—]\s*|\s+-\s+/g,' إلى ').replace(/(\d)\s*-\s*(\d)/g,'$1 إلى $2').replace(/;/g,'؛')
+    .replace(/,/g,'،').replace(/\s{2,}/g,' ').replace(/\s+([،.:])/g,'$1').replace(/،\s*،/g,'،').replace(/^،\s*/,'').trim();
   return /[a-z]{2,}/i.test(translated)?value.trim():translated;
 }

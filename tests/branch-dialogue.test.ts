@@ -3,7 +3,7 @@ import {GroundedStrategy} from '../src/modules/ai/grounded-strategy';
 import {branchScope,matchingBranches} from '../src/modules/ai/branch-scope';
 import {buildRequest} from '../src/modules/ai/openai';
 import {boundedHistory,boundedHistorySince,isProductChoiceContinuation,resolveContinuation} from '../src/modules/ai/conversation-context';
-import {branchData,productIntent} from '../src/modules/ai/branch-dialogue';
+import {branchData,directBranchDetail,productIntent} from '../src/modules/ai/branch-dialogue';
 import {selectKnowledge} from '../src/modules/ai/knowledge-selection';
 import {continueFollowUp} from '../src/modules/ai/follow-up';
 import {requestsApprovedLinks} from '../src/modules/ai/approved-links';
@@ -193,6 +193,18 @@ describe('product-aware branch navigation',()=>{
   expect(decision).toMatchObject({action:'answer',reason:'approved_knowledge'});
   expect(decision.text).toBe('Opening hours for IRAM Arkan:\n\nSaturday to Thursday: 11:00 AM to 10:00 PM | Friday: 2:00 PM to 10:00 PM\n\nWeekly closures or holiday hours: Official holidays may differ.');
   expect(decision.text).not.toMatch(/Arkan Plaza|maps\.app/);expect(complete).not.toHaveBeenCalled();
+ });
+ it('gives the selected branch hours in Arabic when the customer writes Arabic',async()=>{
+  const korba:KnowledgeSource={id:'korba',label:'KORBA',kind:'fact',updatedAt:'2026-12-12',content:JSON.stringify({category:'branch',value:{
+    name:'IRAM Korba',nameAr:'ارم كوربة',city:'Heliopolis',cityAr:'مصر الجديدة',address:'10 Nazih Khalifa St., Korba, Heliopolis',
+    hours:'Saturday to Thursday: 11:00 AM to 10:00 PM | Friday: 2:00 PM to 10:00 PM',mapsUrl:'https://maps.app.goo.gl/korba',
+  }})};
+  const conversation:MessageContext['history']=[{role:'user',content:'انا في مصر الجديده'},{role:'assistant',content:'علشان أحدد لك الفروع المناسبة، هل تبحث عن المجوهرات أم منتجات BTC؟'},
+    {role:'user',content:'لا مجوهرات'},{role:'assistant',content:'أكيد، دي تفاصيل موقع ارم كوربة:\n\nارم كوربة - مصر الجديدة\n\n10 Nazih Khalifa St., Korba, Heliopolis\n\nhttps://maps.app.goo.gl/korba'}];
+  const decision=directBranchDetail({...base,text:'مواعيد فرع كوربة ايه؟',history:conversation},[korba],true)!;
+  expect(decision.text).toContain('مواعيد عمل');
+  expect(decision.text).toContain('من السبت إلى الخميس: 11:00 صباحًا إلى 10:00 مساءً، الجمعة: 2:00 مساءً إلى 10:00 مساءً');
+  expect(decision.text).not.toMatch(/Saturday|Friday|AM|PM/);
  });
  it('keeps multiple branches in a city as a directory and resolves a specific branch in that city',()=>{
   expect(branchScope({...base,text:'Hurghada address'},branches)).toBe('directory');

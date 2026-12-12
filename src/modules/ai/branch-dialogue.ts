@@ -1,7 +1,7 @@
 import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
 import {branchScope,normalizeIntent,matchingBranches,locationWords} from './branch-scope';
-import {customerLanguage} from './language';
+import {arabicSchedule,customerLanguage} from './language';
 import {branchArea,branchName,branchTitle,plainNames} from './branch-names';
 
 /**
@@ -236,7 +236,9 @@ export function requestedDetail(text:string):'hours'|'phone'|'address'|null {
 
 /** Render the approved hours field verbatim so a selected branch never depends on model retrieval. */
 function branchHoursText(value:Record<string,string>,ar:boolean){
-  const name=branchName(value,ar),hours=value.hours?.trim(),exceptions=value.exceptions?.trim();
+  // Arabic chats get the approved schedule in Arabic (fixed word mapping; unchanged if it cannot be fully translated).
+  const local=(text?:string)=>{const value=text?.trim()??'';return ar&&value?arabicSchedule(value):value;};
+  const name=branchName(value,ar),hours=local(value.hours),exceptions=local(value.exceptions);
   return `${ar?`مواعيد عمل ${name}:`:`Opening hours for ${name}:`}\n\n${hours}${exceptions?`\n\n${ar?'مواعيد الإغلاق الأسبوعية أو العطلات:':'Weekly closures or holiday hours:'} ${exceptions}`:''}`;
 }
 

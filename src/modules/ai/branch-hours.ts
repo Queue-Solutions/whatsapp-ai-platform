@@ -3,7 +3,7 @@ import {branchName} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {activeBranchRecord,branchData,orderedBranchSources,productIntent,sourceRef} from './branch-dialogue';
 import {normalizeIntent} from './branch-scope';
-import {replyLanguage} from './language';
+import {arabicSchedule,replyLanguage} from './language';
 import {isRepairEnquiry,repairBranchCatalog,repairBranchRecords} from './repair-faq';
 import {btcBranchRecords,btcCatalog} from './btc-branches';
 
@@ -126,7 +126,7 @@ export function branchOpenNowReply(context:MessageContext,sources:KnowledgeSourc
   const ar=(context.language??replyLanguage(originalText))==='ar',schedule=parseWorkingHours(hours);
   const name=branchName(value,ar);
   const text=schedule?statusText(name,schedule,now,ar):(ar
-    ?`لا أستطيع تحديد حالة فرع ${name} الآن بدقة من صيغة المواعيد المحفوظة. مواعيد العمل: ${hours}`
+    ?`لا أستطيع تحديد حالة فرع ${name} الآن بدقة من صيغة المواعيد المحفوظة. مواعيد العمل: ${arabicSchedule(hours)}`
     :`I can’t reliably determine whether ${name} is open right now from the saved schedule format. Working hours: ${hours}`);
   return {action:'answer',reason:'approved_knowledge',sources:orderedBranchSources([...new Map(refs.map(source=>[source.id,source])).values()]).map(sourceRef),text};
 }
