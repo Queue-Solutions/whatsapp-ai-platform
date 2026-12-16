@@ -162,3 +162,16 @@ Customers often split one thought over several messages ("01116657662", then "ع
 - **What never merges.** Reactions and stickers never cause a drop. Only text messages from the last 5 minutes with no reply between them are merged.
 
 Migration: `20261210120000_reply_batching.sql`. Until it is applied, the worker claims and replies as before.
+
+## Who sent each outgoing message (2026-12-16)
+
+Every outgoing bubble shows a tag next to its time:
+
+| Tag | Meaning | How it is known |
+| --- | --- | --- |
+| **✦ AI** (green bubble) | The AI agent replied automatically | The message answers a specific customer message (`reply_to_message_id`) |
+| **You** / **Team member** (blue bubble) | Sent from "Reply personally" in the dashboard | A `manual_reply_requests` row records who sent it |
+| **Survey** (blue bubble) | Satisfaction survey sent from the dashboard | Interactive message with a dashboard request |
+| **WhatsApp app** (blue bubble) | Typed by a person in IRAM's WhatsApp Business app | Ingested from the app's message echoes, with no dashboard request |
+
+No schema change is needed. If the reply records cannot be read, the messages still show, without tags.

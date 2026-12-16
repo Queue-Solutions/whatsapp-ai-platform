@@ -4,7 +4,7 @@ import {useSearchParams} from 'next/navigation';
 import {GapFaqEditor} from './gap-faq-editor';
 import type {SupabaseClient} from '@supabase/supabase-js';
 import {KnowledgeEditor,type Membership} from '@/modules/admin/knowledge-editor';
-import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent,type MediaResult,type Survey} from '@/modules/admin/inbox';
+import {InboxRepository,attentionReason,conversationAssistantEnabled,conversationHasActiveIssue,conversationFlagged,conversationStateLabel,waitingLabel,egyptMobileDigits,recipientName,prepareReplyImage,type AssistantAvailability,type AssistantScope,type AttentionAction,type MessageSender,type Conversation,type InboxCounts,type InboxFilter,type InboxMessage,type InboxEvent,type MediaResult,type Survey} from '@/modules/admin/inbox';
 
 const filters: {id:InboxFilter;label:string;empty:string}[] = [
   {id:'all',label:'All',empty:'No conversations yet. New WhatsApp messages will appear here.'},
@@ -220,7 +220,7 @@ function ConversationPanel({repository,knowledgeEditor,tenant,conversation:c,ass
       {c.followup_purpose!=='career'&&c.followup_state==='ready'&&c.attention_state!=='resolved'&&<p>Contact the customer personally, then mark the conversation resolved.</p>}
     </section>}
     {faqTarget&&<GapFaqEditor key={faqTarget.id} editor={knowledgeEditor} tenant={tenant} messageId={faqTarget.id} question={faqTarget.question} onClose={closeFaq} onPrepare={prepareFaqReply} onDirty={setFaqDirty} onWorking={value=>{setBusy(value);onWorking(value);}}/>}
-    <div ref={messageList} className="message-list" aria-label="Messages">{messages.length>=limit&&limit<500&&<button className="text-button" onClick={()=>setLimit(n=>n+100)}>Load older messages</button>}{!messages.length&&<p className="empty-inbox">No messages to show.</p>}{messages.map(m=><article key={m.id} className={`message-bubble ${m.direction}`}>{m.message_type==='image'?<><MessageImage repository={repository} message={m}/>{m.body&&<p dir="auto">{m.body}</p>}</>:m.message_type==='audio'?<><MessageAudio repository={repository} message={m}/>{m.body&&<p dir="auto" className="voice-transcript"><span title="Written automatically from the voice note; it may contain mistakes.">Transcript</span>{m.body}</p>}</>:<p dir="auto">{m.body||`[${m.message_type} message]`}</p>}<div className="message-meta"><time>{formatTime(m.occurred_at)}</time>{m.direction==='outbound'&&<span>{deliveryLabel(m.delivery_status)}</span>}</div></article>)}</div>
+    <div ref={messageList} className="message-list" aria-label="Messages">{messages.length>=limit&&limit<500&&<button className="text-button" onClick={()=>setLimit(n=>n+100)}>Load older messages</button>}{!messages.length&&<p className="empty-inbox">No messages to show.</p>}{messages.map(m=><article key={m.id} className={`message-bubble ${m.direction}${m.sender&&m.sender!=='assistant'?' from-person':''}`}>{m.message_type==='image'?<><MessageImage repository={repository} message={m}/>{m.body&&<p dir="auto">{m.body}</p>}</>:m.message_type==='audio'?<><MessageAudio repository={repository} message={m}/>{m.body&&<p dir="auto" className="voice-transcript"><span title="Written automatically from the voice note; it may contain mistakes.">Transcript</span>{m.body}</p>}</>:<p dir="auto">{m.body||`[${m.message_type} message]`}</p>}<div className="message-meta">{m.sender&&<SenderTag sender={m.sender}/>}<time>{formatTime(m.occurred_at)}</time>{m.direction==='outbound'&&<span>{deliveryLabel(m.delivery_status)}</span>}</div></article>)}</div>
     <div className="reply-area">{!canEdit?<p className="notice">This account has read-only access.</p>:<form onSubmit={send}>{photo&&<div className="photo-draft">
         {/* eslint-disable-next-line @next/next/no-img-element -- private blob URL */}
         <img src={photo.url} alt="Photo to send"/>
@@ -270,6 +270,17 @@ function MessageAudio({repository,message}:{repository:InboxRepository;message:I
   </div>;
 }
 function formatTime(value:string){return new Date(value).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});}
+const senderTags:Record<MessageSender,{label:string;title:string}>={
+  assistant:{label:'✦ AI',title:'Sent automatically by the AI agent'},
+  you:{label:'You',title:'Sent by you from the dashboard'},
+  team:{label:'Team member',title:'Sent by a team member from the dashboard'},
+  business_app:{label:'WhatsApp app',title:'Sent by a person from the WhatsApp Business app'},
+  survey:{label:'Survey',title:'Satisfaction survey sent from the dashboard'},
+};
+function SenderTag({sender}:{sender:MessageSender}){
+  const tag=senderTags[sender];
+  return <span className={`sender-tag ${sender==='assistant'?'ai':'person'}`} title={tag.title}>{tag.label}</span>;
+}
 function deliveryLabel(status:string){return ({sending:'Sending',sent:'Sent',delivered:'Delivered',read:'Read',failed:'Failed',needs_review:'Delivery uncertain · check WhatsApp',queued:'Queued'} as Record<string,string>)[status]??status;}
 function eventLabel(type:string){return ({knowledge_gap:'Missing business information flagged',paused:'Assistant paused',resumed:'Returned to assistant',agent_context_reset:'Agent context reset',manual_reply:'Personal reply prepared',human_requested:'Customer requested a person',complaint:'Flagged as a complaint',flagged:'Marked for your attention',reply_personally:'Replying personally',resolved:'Marked resolved',complaint_removed:'Complaint label removed',unflagged:'Flag removed',survey_sent:'Satisfaction survey sent',survey_answered:'Customer answered the survey',customer_follow_up:'Reopened after a customer message'} as Record<string,string>)[type]??'Conversation updated';}
 

@@ -37,7 +37,22 @@ export function waitingLabel(since:string|null,now=Date.now()) {
 }
 
 export type MediaResult={state:'ready';url:string}|{state:'unavailable'|'too_large'};
-export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;media_id?:string|null;delivery_status:string;occurred_at:string;created_at:string};
+export type MessageSender='assistant'|'you'|'team'|'business_app'|'survey';
+export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;media_id?:string|null;delivery_status:string;occurred_at:string;created_at:string;sender?:MessageSender|null};
+/**
+ * Who sent an outgoing message. Assistant replies are always prepared for the
+ * customer message they answer; dashboard replies and surveys are recorded
+ * with the team member who sent them; anything else on the number was sent
+ * from the WhatsApp Business app (ingested from its message echoes).
+ */
+export function messageSender(message:{direction:string;message_type:string;reply_to_message_id?:string|null},manualActor:string|null|undefined,viewer:string|null|undefined):MessageSender|null {
+  if(message.direction!=='outbound')return null;
+  if(message.reply_to_message_id)return 'assistant';
+  // Surveys are sent from the dashboard too, but are labelled as surveys.
+  if(message.message_type==='interactive'&&manualActor)return 'survey';
+  if(manualActor)return viewer&&manualActor===viewer?'you':'team';
+  return 'business_app';
+}
 export type InboxEvent = {id:string;event_type:string;created_at:string};
 export type AssistantScope = 'all'|'off'|'selected';
 export type AssistantApprovedRecipient = {recipient:string;displayName:string|null;conversationId:string|null;createdAt:string};
@@ -71,9 +86,18 @@ export class InboxRepository {
     return data.map(c=>{const customer=customers.data.find(x=>x.id===c.customer_id);return {...c,blocked:blocks.data.some(b=>b.customer_id===c.customer_id&&b.state!=='removed'),name:customer?.display_name||(customer?.whatsapp_username?`@${customer.whatsapp_username}`:'WhatsApp customer'),phone:customer?.whatsapp_id??null,username:customer?.whatsapp_username??null};});
   }
   async messages(tenant:string,conversation:string,limit=100):Promise<InboxMessage[]>{
-    const {data,error}=await this.db.from('messages').select('id,direction,body,message_type,media_id,delivery_status,occurred_at,created_at')
+    const {data,error}=await this.db.from('messages').select('id,direction,body,message_type,media_id,delivery_status,occurred_at,created_at,reply_to_message_id')
       .eq('tenant_id',tenant).eq('conversation_id',conversation).order('occurred_at',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(limit);
-    if(error)throw new Error('Could not load messages.');return data.reverse();
+    if(error)throw new Error('Could not load messages.');
+    const outbound=data.filter(m=>m.direction==='outbound'&&!m.reply_to_message_id).map(m=>m.id);
+    // The sender label is a convenience: if it cannot be loaded, show the messages without it.
+    const [manual,session]=await Promise.all([
+      outbound.length?this.db.from('manual_reply_requests').select('outbound_id,actor_id').eq('tenant_id',tenant).eq('conversation_id',conversation).in('outbound_id',outbound):Promise.resolve({data:[],error:null}),
+      this.db.auth.getSession().catch(()=>({data:{session:null}})),
+    ]);
+    const actors=new Map((manual.error?[]:manual.data??[]).map(row=>[row.outbound_id as string,row.actor_id as string]));
+    const viewer=session.data.session?.user.id??null;
+    return data.reverse().map(({reply_to_message_id,...m})=>({...m,sender:manual.error?null:messageSender({...m,reply_to_message_id},actors.get(m.id),viewer)}));
   }
   async events(tenant:string,conversation:string):Promise<InboxEvent[]>{
     const {data,error}=await this.db.from('conversation_events').select('id,event_type,created_at')

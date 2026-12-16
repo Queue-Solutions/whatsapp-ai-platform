@@ -155,3 +155,9 @@
 .coordinates-row{display:flex;gap:10px;align-items:flex-end}.coordinates-row input{flex:1}.coordinates-row .secondary{margin-top:8px;padding:12px 14px}
 .field-note.warning{color:#8a5a1c}.field-note.success-note{color:#345f31}
 @media(max-width:720px){.coordinates-row{flex-direction:column;align-items:stretch}}
+/* Who sent an outgoing message: AI replies keep the green bubble, replies
+   from a person (dashboard, WhatsApp app, survey) are blue. */
+.message-bubble.outbound.from-person{background:#e7eef8;border-color:#d2dfef}
+.sender-tag{margin-right:auto;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:600;letter-spacing:.02em;line-height:1.5;cursor:default}
+.sender-tag.ai{background:#2f5d3a;color:white}
+.sender-tag.person{background:white;color:#2c4a6e;border:1px solid #c5d5ea}
