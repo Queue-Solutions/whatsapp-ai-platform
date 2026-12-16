@@ -157,7 +157,7 @@ Prices change daily and stock differs by branch, so a **sales advisor at the cus
    Gold bar and coin prices list only BTC branches and leave out the website. A gold-coin availability question is answered from the BTC branches as before.
 2. **The pick.** The customer replies with a number, a branch name, or an area. An area with several branches gets a shorter list. A new question is answered normally.
 3. **The ticket.** Picking a branch opens a personal follow-up:
-   - The reply names the branch ("مستشار المبيعات في … هيتواصل معاك"), then collects the name and phone as usual.
+   - The reply names the branch ("مسؤول المبيعات في … هيتواصل معاك"), then collects the name and phone as usual.
    - The ticket summary holds the customer's question and the branch, for example: `طلب سعر: «بكام الشبكة؟». الفرع المطلوب: ارم زيا - القاهرة الجديدة`.
    - The summary is shown in the Inbox and copied to the Microsoft List.
 

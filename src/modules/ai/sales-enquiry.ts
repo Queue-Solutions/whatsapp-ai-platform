@@ -18,7 +18,7 @@ export type SalesTopic='price'|'availability';
 /** The policy reply reason the database accepts for these replies (no ticket is opened yet). */
 export const SALES_PROMPT_REASON='live_price_information';
 // Every prompt contains this phrase, so a later branch pick can be recognised.
-const ADVISOR={ar:'مستشار المبيعات',en:'sales advisor'};
+const ADVISOR={ar:'مسؤول المبيعات',en:'sales advisor'};
 
 type Product='btc'|'jewelry'|null;
 function productFor(context:MessageContext):Product {
@@ -86,7 +86,8 @@ function pendingSales(context:MessageContext){
   const history=context.history??[];
   const assistant=history.map((message,index)=>({message,index})).filter(item=>item.message.role==='assistant');
   const latest=assistant.at(-1),previous=assistant.at(-2);
-  const isPrompt=(text:string)=>{const t=normalizeIntent(plainNames(text));return t.includes(ADVISOR.ar)||t.includes(ADVISOR.en);};
+  // Also recognise the earlier wording, for chats prompted before it changed.
+  const isPrompt=(text:string)=>{const t=normalizeIntent(plainNames(text));return [ADVISOR.ar,'مستشار المبيعات',ADVISOR.en].some(phrase=>t.includes(phrase));};
   const isList=(text:string)=>plainNames(text).split('\n').filter(line=>/^\s*\d{1,2}[.)]\s+\S/.test(line)).length>1;
   // The prompt itself, or a narrower list shown right after it.
   const prompt=latest&&isPrompt(latest.message.content)?latest:latest&&previous&&isList(latest.message.content)&&isPrompt(previous.message.content)?previous:null;

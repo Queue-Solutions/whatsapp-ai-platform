@@ -32,7 +32,7 @@ describe('price questions go to the nearest branch’s sales advisor',()=>{
     const reply=await decision;
     expect(reply).toMatchObject({action:'answer',reason:'live_price_information'});expect(reply.followUp).toBeUndefined();
     expect(reply.text).toContain('https://shop.example.com');expect(reply.text).not.toContain('instagram');
-    expect(reply.text).toMatch(language==='ar'?/مستشار المبيعات.*أقرب فرع/:/sales advisor at your nearest branch/);
+    expect(reply.text).toMatch(language==='ar'?/مسؤول المبيعات.*أقرب فرع/:/sales advisor at your nearest branch/);
     expect(reply.text).toMatch(language==='ar'?/تطلب أونلاين مع خدمة الشحن/:/order online with delivery/);
     expect(reply.text).not.toMatch(/مش متاحة|not available/);
     expect(numbered(reply.text)).toHaveLength(3);expect(complete).not.toHaveBeenCalled();
@@ -52,7 +52,7 @@ describe('price questions go to the nearest branch’s sales advisor',()=>{
   it('opens a ticket for the branch at once when the price question already names it',async()=>{
     const reply=await run({...base,text:'سعر الانسيال في فرع ألفا كام؟'}).decision;
     expect(reply).toMatchObject({action:'clarify',reason:'human_requested',followUp:{state:'collecting',name:null,phone:null}});
-    expect(reply.text).toContain('مستشار المبيعات في ارم ألفا هيتواصل معاك ويأكد لك السعر');expect(reply.text).toContain('يرجى إرسال اسمك ورقم الهاتف');
+    expect(reply.text).toContain('مسؤول المبيعات في ارم ألفا هيتواصل معاك ويأكد لك السعر');expect(reply.text).toContain('يرجى إرسال اسمك ورقم الهاتف');
     expect(reply.attentionSummary).toContain('طلب سعر: «سعر الانسيال في فرع ألفا كام؟»');expect(reply.attentionSummary).toContain('الفرع المطلوب: ارم ألفا - الجيزة');
   });
 

@@ -33,12 +33,20 @@ const pricePrompt=async(text='بكام الشبكة؟')=>{
 };
 
 describe('the branch the customer picks after a price question',()=>{
+  it('still opens the ticket when the price reply used the earlier wording',async()=>{
+    const [question,prompt]=await pricePrompt();
+    const legacy={...prompt,content:prompt.content.replace(/مسؤول المبيعات/g,'مستشار المبيعات')};
+    expect(legacy.content).toContain('مستشار المبيعات');
+    const reply=await strategy().strategy.reply({...base,text:'2',history:[question,legacy]});
+    expect(reply).toMatchObject({action:'clarify',reason:'human_requested',followUp:{state:'collecting'}});
+    expect(reply.text).toMatch(/^تمام، مسؤول المبيعات في TJH بيتا/);
+  });
   it.each([['2','TJH بيتا - الجيزة'],['٣','ارم دلتا - طنطا'],['فرع دلتا','ارم دلتا - طنطا'],['بيتا','TJH بيتا - الجيزة']])('%s opens a ticket for that branch',async(pick,expected)=>{
     const history=await pricePrompt();
     const {strategy:s,complete}=strategy();
     const reply=await s.reply({...base,text:pick,history});
     expect(reply).toMatchObject({action:'clarify',reason:'human_requested',followUp:{state:'collecting'}});
-    expect(reply.text).toMatch(/^تمام، مستشار المبيعات في .+ هيتواصل معاك ويأكد لك السعر\./);expect(reply.text).toContain('يرجى إرسال اسمك ورقم الهاتف');
+    expect(reply.text).toMatch(/^تمام، مسؤول المبيعات في .+ هيتواصل معاك ويأكد لك السعر\./);expect(reply.text).toContain('يرجى إرسال اسمك ورقم الهاتف');
     expect(reply.attentionSummary).toBe(`طلب سعر: «بكام الشبكة؟». الفرع المطلوب: ${expected}`);
     expect(complete).not.toHaveBeenCalled();
   });
