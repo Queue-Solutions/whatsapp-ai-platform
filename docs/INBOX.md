@@ -170,8 +170,8 @@ Every outgoing bubble shows a tag next to its time:
 | Tag | Meaning | How it is known |
 | --- | --- | --- |
 | **✦ AI** (green bubble) | The AI agent replied automatically | The message answers a specific customer message (`reply_to_message_id`) |
-| **You** / **Team member** (blue bubble) | Sent from "Reply personally" in the dashboard | A `manual_reply_requests` row records who sent it |
+| **You** / the team member's name (blue bubble) | Sent from "Reply personally" in the dashboard | A `manual_reply_requests` row records who sent it |
 | **Survey** (blue bubble) | Satisfaction survey sent from the dashboard | Interactive message with a dashboard request |
 | **WhatsApp app** (blue bubble) | Typed by a person in IRAM's WhatsApp Business app | Ingested from the app's message echoes, with no dashboard request |
 
-No schema change is needed. If the reply records cannot be read, the messages still show, without tags.
+Names come from `conversation_reply_authors` (migration `20261216120000_reply_authors.sql`). The function is readable by any member of the same business and shows the dashboard username, or the part of an e-mail before "@". It never shows a full e-mail or anything from another business. A removed account shows as "Former team member". Without the function, dashboard replies from others show "Team member". If the reply records cannot be read at all, the messages still show, without tags.

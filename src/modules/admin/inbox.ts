@@ -38,7 +38,8 @@ export function waitingLabel(since:string|null,now=Date.now()) {
 
 export type MediaResult={state:'ready';url:string}|{state:'unavailable'|'too_large'};
 export type MessageSender='assistant'|'you'|'team'|'business_app'|'survey';
-export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;media_id?:string|null;delivery_status:string;occurred_at:string;created_at:string;sender?:MessageSender|null};
+export type InboxMessage = {id:string;direction:string;body:string|null;message_type:string;media_id?:string|null;delivery_status:string;occurred_at:string;created_at:string;sender?:MessageSender|null;author?:string};
+type ReplyAuthor={actorId:string;name:string|null};
 /**
  * Who sent an outgoing message. Assistant replies are always prepared for the
  * customer message they answer; dashboard replies and surveys are recorded
@@ -91,13 +92,23 @@ export class InboxRepository {
     if(error)throw new Error('Could not load messages.');
     const outbound=data.filter(m=>m.direction==='outbound'&&!m.reply_to_message_id).map(m=>m.id);
     // The sender label is a convenience: if it cannot be loaded, show the messages without it.
-    const [manual,session]=await Promise.all([
-      outbound.length?this.db.from('manual_reply_requests').select('outbound_id,actor_id').eq('tenant_id',tenant).eq('conversation_id',conversation).in('outbound_id',outbound):Promise.resolve({data:[],error:null}),
-      this.db.auth.getSession().catch(()=>({data:{session:null}})),
-    ]);
-    const actors=new Map((manual.error?[]:manual.data??[]).map(row=>[row.outbound_id as string,row.actor_id as string]));
+    const [authors,session]=await Promise.all([outbound.length?this.replyAuthors(tenant,conversation,outbound):new Map<string,ReplyAuthor>(),
+      this.db.auth.getSession().catch(()=>({data:{session:null}}))]);
     const viewer=session.data.session?.user.id??null;
-    return data.reverse().map(({reply_to_message_id,...m})=>({...m,sender:manual.error?null:messageSender({...m,reply_to_message_id},actors.get(m.id),viewer)}));
+    return data.reverse().map(({reply_to_message_id,...m})=>{
+      const author=authors?.get(m.id);
+      const sender=authors?messageSender({...m,reply_to_message_id},author?.actorId,viewer):null;
+      return {...m,sender,...(sender==='team'&&author?.name?{author:author.name}:{})};
+    });
+  }
+  /** Who wrote each dashboard reply; names need the reply-authors database function. */
+  private async replyAuthors(tenant:string,conversation:string,outbound:string[]):Promise<Map<string,ReplyAuthor>|null>{
+    const named=await this.db.rpc('conversation_reply_authors',{p_conversation:conversation});
+    if(!named.error)return new Map(((named.data??[]) as Array<{outbound_id:string;actor_id:string;author:string|null}>)
+      .map(row=>[row.outbound_id,{actorId:row.actor_id,name:row.author?.trim()||null}]));
+    const plain=await this.db.from('manual_reply_requests').select('outbound_id,actor_id').eq('tenant_id',tenant).eq('conversation_id',conversation).in('outbound_id',outbound);
+    if(plain.error)return null;
+    return new Map((plain.data??[]).map(row=>[row.outbound_id as string,{actorId:row.actor_id as string,name:null}]));
   }
   async events(tenant:string,conversation:string):Promise<InboxEvent[]>{
     const {data,error}=await this.db.from('conversation_events').select('id,event_type,created_at')
