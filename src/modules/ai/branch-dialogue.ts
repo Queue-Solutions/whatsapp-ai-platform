@@ -1,6 +1,6 @@
 import type {KnowledgeSource,AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
-import {branchScope,normalizeIntent,matchingBranches,locationWords} from './branch-scope';
+import {branchScope,branchMatches,normalizeIntent,matchingBranches,locationWords,locationWordClose} from './branch-scope';
 import {arabicSchedule,customerLanguage} from './language';
 import {branchArea,branchName,branchTitle,plainNames} from './branch-names';
 
@@ -10,26 +10,46 @@ import {branchArea,branchName,branchTitle,plainNames} from './branch-names';
  * wedding bands, rings, chains, bracelets, earrings, tennis pieces, necklaces,
  * pendants, charms and so on. Patterns run on normalizeIntent text.
  */
-export const bullionPattern=/\bbtc\b|\bbullion\b|\bingots?\b|\bgold (?:bars?|coins?|pounds?)\b|سبائك|سبيكه|(?:نص|نصف|ربع)\s*(?:ال)?جنيه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
+export const bullionPattern=/\bbtc\b|\bbullion\b|\bingots?\b|\bgold (?:bars?|pounds?)\b|\bcoins?\b(?!\s+(?:necklaces?|pendants?|rings?|bracelets?|charms?|earrings?))|سبائك|سبيكه|(?:نص|نصف|ربع)\s*(?:ال)?جنيه|جنيهات? (?:ال)?(?:ذهب|دهب)|جنيه (?:ال)?(?:ذهب|دهب)/;
 const jewelryPattern=new RegExp([
   String.raw`\bjewel(?:ry|lery|s)?\b|\b(?:rings?(?! (?:me|back|us))|wedding bands?|engagement|solitaires?|necklaces?|chains?|bracelets?|bangles?|earrings?|studs|hoops|pendants?|charms?|anklets?|brooch(?:es)?|tennis|diamonds?)\b`,
   // Arabic words, with an optional article or conjunction in front.
   String.raw`(?<![\p{L}])(?:و|ب|ف)?(?:ال|لل)?(?:مجوهرات|مشغولات|الماس|ماس|شبكه|شبكات|دبله|دبل|خاتم|خواتم|محبس|سلسله|سلاسل|انسيال|انسيالات|حلق|حلقان|اقراط|قرط|تونز|تونزات|تنس|كوليه|كوليهات|كليه|كليهات|اسوره|اساور|غويشه|غوايش|تعليقه|تعليقات|تعاليق|دلايه|دلايات|شارم|شارمز|خلخال|بروش|سوليتير)(?:ات|ين|ي|ه|ها|ك|تي|تك)?(?![\p{L}])`,
 ].join('|'),'u');
+// "BTC not jewelry", "مش عايزه BTC عايزه ألماس": the rejected product is not the request.
+const negatedEnglish=/\b(?:not|don['’]?t (?:want|need)|do not (?:want|need)|instead of|rather than|other than|without|except)\s+(?:the |any |your )?(?:btc|bullion|ingots?|gold (?:bars?|coins?)|coins?|jewel(?:ry|lery)|diamonds?|rings?|necklaces?|bracelets?|earrings?|chains?)\b/g;
+const negatedArabic=new RegExp(String.raw`(?<![\p{L}])(?:مش|مو|غير|بدل|بلاش|بدون|ما ?عدا)\s+(?:(?:عايز|عاوز|محتاج|بدور|بسال|قصدي|اقصد)(?:ه|ين)?\s+(?:علي\s+|عن\s+)?)?(?:ال)?(?:btc|سبائك|سبيكه|جنيهات?(?:\s+(?:ال)?(?:ذهب|دهب))?|مجوهرات|مشغولات|الماس|ماس|شبكه|شبكات|دبل|دبله|خاتم|خواتم|سلسله|سلاسل|حلق|حلقان|انسيال|كوليه)(?![\p{L}])`,'gu');
+/** The normalized text without the products the customer says they do not want. */
+export function withoutNegatedProducts(text:string){
+  return normalizeIntent(text).replace(negatedEnglish,' ').replace(negatedArabic,' ');
+}
+// Longer product words, compared with a small spelling tolerance ("سيبكه", "jewelery").
+const productSpellings={btc:['سبائك','السبائك','سبيكه','السبيكه','bullion'],
+  jewelry:['مجوهرات','المجوهرات','jewelry','jewellery','diamond','diamonds','necklace','bracelet','earrings']};
+function productsNamed(text:string){
+  const t=withoutNegatedProducts(text),btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
+  if(btc||jewelry)return {btc,jewelry};
+  const words=(t.match(/[\p{L}]{5,}/gu)??[]);
+  const close=(targets:string[])=>words.some(word=>targets.some(target=>locationWordClose(word,target)));
+  return {btc:close(productSpellings.btc),jewelry:close(productSpellings.jewelry)};
+}
 /** The product the customer's own words name, or null when they name none or both. */
 export function explicitProduct(text:string):'btc'|'jewelry'|null {
-  const t=normalizeIntent(text),btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
+  const {btc,jewelry}=productsNamed(text);
   return btc===jewelry?null:btc?'btc':'jewelry';
 }
 /** Whether the text mentions this product at all. */
 export function mentionsProduct(text:string,product:'btc'|'jewelry'){
-  return (product==='btc'?bullionPattern:jewelryPattern).test(normalizeIntent(text));
+  return (product==='btc'?bullionPattern:jewelryPattern).test(withoutNegatedProducts(text));
 }
 export function productIntent(context:MessageContext):'btc'|'jewelry'|null {
   for(const text of [context.text??'',...(context.history??[]).filter(m=>m.role==='user').map(m=>m.content).reverse()]){
-    const t=normalizeIntent(text),btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
+    const {btc,jewelry}=productsNamed(text);
     if(btc&&jewelry)return null;
     if(btc)return 'btc';if(jewelry)return 'jewelry';
+    // Only a rejected product is named: an older turn must not bring it back.
+    const t=normalizeIntent(text);
+    if(bullionPattern.test(t)||jewelryPattern.test(t))return null;
   }
   // These exact headings are emitted only after product routing has already been resolved.
   for(const message of [...(context.history??[])].reverse().filter(m=>m.role==='assistant')){
@@ -39,7 +59,8 @@ export function productIntent(context:MessageContext):'btc'|'jewelry'|null {
   }
   return null;
 }
-const maintenancePattern=/\b(?:maintenance|repair|repairs|technical care)\b|صيانه|تصليح|اصلاح/;
+/** Maintenance in the customer's words, including the workshop ("الورشة"). Runs on normalizeIntent text. */
+export const maintenancePattern=/\b(?:maintenance|repairs?|technical care|workshops?)\b|صيانه|تصليح|اصلاح|(?<![\p{L}])(?:و|ب|ف)?(?:ال|لل)?ورش(?:ه|تكم|كم)?(?![\p{L}])/u;
 /** Which service a numbered directory listed, from its own heading. */
 export function directoryService(content:string):'btc'|'maintenance'|'jewelry' {
   const text=normalizeIntent(content);
@@ -52,7 +73,7 @@ export function latestServiceContext(context:MessageContext):'btc'|'maintenance'
   for(const text of [context.text??'',...(context.history??[]).filter(m=>m.role==='user').map(m=>m.content).reverse()]){
     const t=normalizeIntent(text);
     if(maintenancePattern.test(t))return 'maintenance';
-    const btc=bullionPattern.test(t),jewelry=jewelryPattern.test(t);
+    const {btc,jewelry}=productsNamed(text);
     if(btc&&!jewelry)return 'btc';if(jewelry&&!btc)return 'jewelry';
   }
   return null;
@@ -120,11 +141,31 @@ export function activeBranchRecord(context:MessageContext,sources:KnowledgeSourc
   }
   return null;
 }
+/**
+ * The one branch the assistant's latest replies were about (its details, its
+ * sales ticket). Replies naming no branch are skipped; a list of several
+ * branches means no single branch is being discussed.
+ */
+export function currentBranch(context:MessageContext,sources:KnowledgeSource[]):KnowledgeSource|null {
+  const replies=(context.history??[]).filter(message=>message.role==='assistant').slice(-2).reverse();
+  for(const reply of replies){
+    const text=normalizeIntent(plainNames(reply.content));
+    const named=sources.filter(source=>{
+      const value=branchData(source);
+      return [value?.name,value?.nameAr].some(name=>!!name?.trim()&&text.includes(normalizeIntent(plainNames(name)).trim()));
+    });
+    if(named.length)return named.length===1?named[0]:null;
+  }
+  return null;
+}
 /** Resolve plural branch references from the most recent assistant directory. */
 export function contextualBranchRecords(context:MessageContext,sources:KnowledgeSource[]){
   const displayed=displayedBranchSelection(context,sources);
   if(displayed)return displayed.records;
   if(!wantsBranchDetails(context.text??''))return [];
+  // "Send me the location of the Arkan branch" names its branch: the list shown before does not widen it.
+  const named=branchMatches(context.text??'',sources);
+  if(named.tier==='name'||named.tier==='city')return orderedBranchSources(named.sources);
   for(const message of [...(context.history??[])].reverse().filter(item=>item.role==='assistant')){
     const words=new Set(locationWords(plainNames(message.content)));
     const records=sources.filter(source=>{

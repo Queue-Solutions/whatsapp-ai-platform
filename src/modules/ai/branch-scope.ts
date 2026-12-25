@@ -54,7 +54,7 @@ export function locationWords(text:string){
   // typo dictionary for each customer phrase.
   return words.flatMap(word=>word==='newcairo'?['newcairo','fifth','settlement','tagamo3']:word);
 }
-function locationWordClose(value:string,target:string){
+export function locationWordClose(value:string,target:string){
   if(value===target)return true;
   if(value[0]!==target[0]||Math.min(value.length,target.length)<4||Math.abs(value.length-target.length)>2)return false;
   const limit=Math.max(value.length,target.length)>=8?2:1;

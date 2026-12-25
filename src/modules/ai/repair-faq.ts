@@ -2,7 +2,7 @@ import type {AgentDecision,KnowledgeSource} from './contracts';
 import {branchName,branchTitle} from './branch-names';
 import type {MessageContext} from '../messaging/types';
 import {locationWords,matchingBranches,normalizeIntent} from './branch-scope';
-import {branchData,sourceRef,numberedBranchLines,contextualBranchRecords,orderedBranchSources} from './branch-dialogue';
+import {branchData,maintenancePattern,sourceRef,numberedBranchLines,contextualBranchRecords,orderedBranchSources} from './branch-dialogue';
 import {replyLanguage,customerLanguage,arabicSchedule} from './language';
 import {knowledgeGap} from './knowledge-gap';
 
@@ -16,7 +16,7 @@ function faq(source:KnowledgeSource):{question:string;answer:string}|null {
 
 function isRepairFaq(source:KnowledgeSource){
   const value=faq(source);if(!value)return false;
-  return /\b(?:technical care|maintenance|repair)\b|صيانه|تصليح|اصلاح/.test(normalizeIntent(value.question));
+  return maintenancePattern.test(normalizeIntent(value.question));
 }
 
 export interface RepairBranchEntry {name:string;hours?:string;sourceId?:string}
@@ -87,7 +87,7 @@ export function continuesRepairService(context:MessageContext){
 
 export function isRepairEnquiry(text:string){
   const value=normalizeIntent(text);
-  return /\b(?:repair|repairs|repaired|repairing|maintenance|technical care)\b|\b(?:need|want|can you|could you|would like to).{0,30}\bfix(?:ed|ing)?\b|\bfix(?:ing)?\b.{0,30}\b(?:necklace|chain|ring|bracelet|jewelry|jewellery|item|product)\b|(?:اصلح|نصلح|يتصلح|تتصلح|تصليح|اصلاح|صيانه)/.test(value);
+  return maintenancePattern.test(value)||/\b(?:repair|repairs|repaired|repairing|maintenance|technical care)\b|\b(?:need|want|can you|could you|would like to).{0,30}\bfix(?:ed|ing)?\b|\bfix(?:ing)?\b.{0,30}\b(?:necklace|chain|ring|bracelet|jewelry|jewellery|item|product)\b|(?:اصلح|نصلح|يتصلح|تتصلح|تصليح|اصلاح|صيانه)/.test(value);
 }
 
 function numberedRepairAnswer(answer:string,branches:string[]){

@@ -179,3 +179,15 @@ When several branches match, none is guessed. The classifier is also told to nam
 - **Availability at the branch just shown** ("عندهم سبايك وجنيهات دهب؟", "do they sell gold coins there?") gets a short yes or no with the branch's BTC phone for stock and prices. It does not resend the detail block. The classifier's `product_enquiry` intent counts as an availability question, so new wordings work without new regexes.
 - **No verbatim repeats.** If a template reply would be identical to the previous assistant message for a new customer message, the answer model writes a fresh reply instead. It uses a separate `:fresh` ledger key and an instruction not to repeat. Picking the same number again or saying "ok" may still repeat. If the fresh attempt fails, the original reply is kept.
 - `tests/fixtures/iram-catalog.ts` mirrors the IRAM catalog shape (with fictional phones) so real conversations can be replayed in tests.
+
+## Conversation rules from the December 2026 chat review
+
+- **The branch being discussed.** A detail question without a branch name ("مواعيده ايه؟", "is it open?", "price also?") right after one branch's details is about that branch. Wording about all branches ("فروعكم") still gets the answer for every branch.
+- **Maintenance.** "الورشة" / "workshop" means maintenance. "Is it open today?" gets a direct yes or no in Cairo time above the hours, when every branch gives the same answer.
+- **Rejected products.** "BTC not jewelry" and "مش عايزه BTC عايزه ألماس" select the product the customer wants. A product they reject is not taken from earlier messages. Small spelling mistakes in product names are accepted.
+- **Named coins and bars.** A specific item ("stitch coin 8 gm") is a product enquiry that a BTC branch's sales advisor confirms.
+- **Distance.** "How far is this branch from me?" uses the location shared earlier in the conversation and answers for that branch only.
+- **Contact form.** A number typed after a numbered list picks from the list. It is not read as a phone number.
+- **Unconfirmed facts.** The reply first says the information is not confirmed, then asks for contact details. With a ticket already open, the question or complaint is added to that ticket and the customer is not asked for their details again.
+- **Language.** A short message made only of product, service or branch terms ("btc", "technical care") keeps the conversation's language.
+- **WhatsApp events.** Edited and deleted messages get no reply.

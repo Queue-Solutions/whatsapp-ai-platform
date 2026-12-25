@@ -1,5 +1,6 @@
 import type {AgentDecision} from './contracts';
 import type {MessageContext} from '../messaging/types';
+import {selectionNumber} from './branch-dialogue';
 import {normalizeIntent} from './branch-scope';
 import {replyLanguage,customerLanguage} from './language';
 
@@ -88,14 +89,38 @@ function contactTimingReply(context:MessageContext,current:FollowUpContext):Agen
     : 'After your name and a valid phone number are complete, an IRAM representative will contact you within 24 hours.';
   return {...pending,text:`${timing}\n\n${question}`};
 }
+/**
+ * A question the assistant cannot confirm, or a complaint, while a ticket is
+ * already with the team: it is added to that ticket, so the team sees it and
+ * the customer is not asked for the same name and phone again.
+ */
+function addToOpenTicket(context:MessageContext,decision:AgentDecision):AgentDecision|null {
+  const current=context.followUp;
+  if(!current||current.purpose==='career'||!['ready','declined'].includes(current.state))return null;
+  const complaint=decision.reason==='complaint';
+  if(!complaint&&decision.reason!=='missing_business_information')return null;
+  const ar=followUpArabic(context),added=(decision.attentionSummary?.trim()||(context.text??'').trim()).slice(0,300);
+  const summary=current.summary?.trim()?`${added}\n${ar?'الطلب السابق':'Earlier request'}: ${current.summary.trim()}`.slice(0,480):added;
+  const text=complaint
+    ?ar?'نأسف لسماع ذلك. تمت إضافة شكواك إلى طلبك لدى فريق IRAM، وسيتواصل معك أحد ممثلينا قريبًا.\n\nإذا رغبت، اكتب تفاصيل المشكلة هنا حتى تكون أمام الفريق عند التواصل معك.'
+      :'I’m sorry to hear that. Your complaint has been added to your request with the IRAM team, and one of our representatives will be in touch soon.\n\nIf you’d like, share the details of the issue here so the team has them when they contact you.'
+    :ar?'هذه المعلومة غير مؤكدة لديّ حاليًا، لذلك أضفت سؤالك إلى طلبك لدى فريق IRAM، وسيؤكدها لك أحد ممثلينا عند التواصل معك.'
+      :'I don’t have confirmed information about this, so I’ve added your question to your request with the IRAM team. One of our representatives will confirm it when they contact you.';
+  return {...reply(context,complaint||current.reason==='complaint'?'complaint':decision.reason,summary,current,false,false),text,usage:decision.usage};
+}
 export function beginFollowUp(context:MessageContext,decision:AgentDecision):AgentDecision {
+  const added=addToOpenTicket(context,decision);if(added)return added;
   const existing=context.followUp?.state==='collecting'?context.followUp:undefined;
   // Names reach this point only after the semantic classifier copied and
   // validated the customer's actual name from the current message.
   const name=existing?.name??decision.contactName??null;
+  // Say why the team is needed: the customer's question is not answered yet.
+  const intro=decision.followUpIntro??(decision.reason==='missing_business_information'?followUpArabic(context)
+    ?'هذه المعلومة غير مؤكدة لديّ حاليًا، لذلك سيتابع معك أحد ممثلي IRAM ليؤكدها لك.'
+    :'I don’t have confirmed information about this, so an IRAM representative will follow up with you to confirm it.':undefined);
   const phone=existing?.phone??((name||labelledPhone.test(context.text??''))?contactPhone(context.text??''):null);
   return {...reply(context,decision.reason,decision.attentionSummary??'The customer needs personal help with this request.',
-    {state:name&&phone?'ready':'collecting',name,phone},decision.repeatFollowup,!existing||!!decision.repeatFollowup||!!decision.followUpIntro,decision.followUpIntro),usage:decision.usage};
+    {state:name&&phone?'ready':'collecting',name,phone},decision.repeatFollowup,!existing||!!decision.repeatFollowup||!!intro,intro),usage:decision.usage};
 }
 export function continueFollowUp(context:MessageContext,options?:{validatedName:string|null}):AgentDecision|null {
   const current=context.followUp;if(current?.state!=='collecting')return null;
@@ -117,6 +142,9 @@ export function continueFollowUp(context:MessageContext,options?:{validatedName:
   // for the fields that are still missing instead of storing words like
   // “ofcourse” or “sure” as the customer's name.
   if(wasAskedForContact&&isAcknowledgement(text))return reply(context,current.reason,current.summary,current,false,false);
+  // A number after a numbered list picks from that list; it is not a phone number.
+  const listed=lastAssistant.split('\n').filter(line=>/^[\s\u200e\u200f]*\d{1,2}[.)]\s+\S/.test(line)).length>1;
+  if(listed&&selectionNumber(text)!=null)return null;
   const name=options?options.validatedName:contactName(text,wasAskedForContact&&!current.name);
   const plainPhone=/^[+\d٠-٩۰-۹ ()-]+$/.test(text);
   const phone=plainPhone||name||labelledPhone.test(text)?contactPhone(text):null;
@@ -156,6 +184,8 @@ function requestsAnotherFollowUp(text:string):boolean {
 /** Keep an existing ticket singular while the assistant continues normal business support. */
 export function activeFollowUpReply(context:MessageContext,semantic?:'request'|'delayed',complaint=false):AgentDecision|null {
   const current=context.followUp;
+  // A new complaint is recorded on the open ticket instead (see addToOpenTicket).
+  if(complaint&&semantic==='request'&&current?.reason!=='complaint')return null;
   if(!current||!['ready','declined'].includes(current.state))return null;
   const text=context.text?.trim()??'';
   const frustrated=semantic==='delayed'||activeFollowUpFrustration(text);
@@ -176,6 +206,8 @@ export function activeFollowUpReply(context:MessageContext,semantic?:'request'|'
 
 export function isCareerEnquiry(text:string):boolean {
   const normalized=normalizeIntent(text);
+  // "عندكم شغل؟" on its own asks for a job; "عندكم شغل ايطالي؟" asks about the pieces.
+  if(/^(?:هو |هل |لو سمحت )?(?:في|فيه|عندكم|عندك|محتاجين)\s+(?:اي\s+)?(?:شغل|وظايف|وظائف)(?:\s+(?:عندكم|ليا|لي|فاضي|متاح|متاحه))?[.!،,؟?\s]*$/.test(normalized))return true;
   if(/(?:مش|لا)\s+(?:عايز|عاوز|محتاج)\s+(?:شغل|اشتغل)|\b(?:not looking for|don't want) (?:a )?(?:job|work)\b/i.test(normalized))return false;
   return /(?:محتاجين|عايزين|عاوزين|بتحتاجوا|بتدوروا على|بتعينوا).{0,20}(?:عماله|عمال|موظفين|موظف|ناس|حد)|(?:فرصه شغل|تقديم شغل|طلبات توظيف|وظيفه شاغره|وظائف شاغره|قسم التوظيف|اداره الموارد البشريه|الموارد البشريه|موارد بشريه|اتش\s*ار)|\b(?:need|looking for|recruit).{0,20}(?:staff|workers|employees)\b|\bjoin (?:your|the) team\b|(?:محتاج|عايز|عاوز|بدور على|ابحث عن)\s+(?:شغل|وظيفه|وظيفة|عمل)|(?:عايز|عاوز|حابب|ممكن)\s+اشتغل|(?:وظائف|وظايف|توظيف|فرص عمل)|\b(?:hr|human resources?|job|jobs|employment|career|careers|vacanc(?:y|ies)|hiring|recruit(?:er|ers|ing|ment)?|cv|resume|résumé)\b|\b(?:want|wanna|like|looking|apply).{0,25}\bwork (?:at|with|for)\b/i.test(normalized);
 }

@@ -10,7 +10,7 @@ export function socialReply(text:string,history:ReadonlyArray<{role:'user'|'assi
     .replace(/\bur\b/g,'your').replace(/\bu\b/g,'you').replace(/\br\b/g,'are');
   const identity=/^(?:who are you|who is this|what are you|what is your name|what are you called|may i know your name|are you (?:a )?(?:bot|robot|ai|assistant)|مين انت|من انت|انت مين|انت ايه|اسمك ايه|هل انت (?:بوت|روبوت|مساعد))$/;
   const wellbeing=/^(?:how are you(?: doing)?|how is it going|what is up|wassup|sup|ازيك|ازيكم|عامل ايه|عاملين ايه)$/;
-  const greetings = /^(?:hi+|hello+|hey+|hi there|hello there|hey there|good morning|good afternoon|good evening|اهلا|اهلا بيك|اهلا وسهلا|مرحبا|هاي|هلا|السلام عليكم|السلام عليكم ورحمة الله|السلام عليكم ورحمة الله وبركاته|صباح الخير|صباح النور|مساء الخير|مساء النور)$/;
+  const greetings = /^(?:hi+|hello+|hey+|hi there|hello there|hey there|good morning|good afternoon|good evening|الو+|الوا+|اهلا|اهلا بيك|اهلا وسهلا|مرحبا|هاي|هلا|السلام عليكم|السلام عليكم ورحمة الله|السلام عليكم ورحمة الله وبركاته|صباح الخير|صباح النور|مساء الخير|مساء النور)$/;
   const thanks = /^(?:(?:ok|okay|alright|تمام) )?(?:thanks|thank you|thanks a lot|thank you so much|thank you very much|thanks so much|many thanks|شكرا|شكرا ليك|شكرا جزيلا|متشكر|متشكرة|تسلم|تسلمي|تسلموا)$/;
   const ar = /\p{Script=Arabic}/u.test(normalized);
   const isThanks=thanks.test(normalized)||hint==='thanks';

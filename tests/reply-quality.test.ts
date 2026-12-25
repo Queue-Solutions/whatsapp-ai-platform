@@ -157,7 +157,9 @@ describe('human touches',()=>{
     const active={state:'ready' as const,name:'Maya',phone:'201012345678',reason:'human_requested',summary:'Customer asked for a call'};
     const {strategy:s}=strategy(intent({intent:'complaint',summary:'مشكلة'}));
     const result=await s.reply({...base,text:'عندي مشكلة معكم',followUp:active});
-    expect(result).toMatchObject({action:'clarify',reason:'active_followup_exists'});expect(result.text).toMatch(/^نأسف لسماع ذلك/);expect(result.text).toContain('تفاصيل المشكلة');
+    expect(result).toMatchObject({action:'handoff',reason:'complaint',followUp:{state:'ready',name:'Maya',phone:'201012345678'}});expect(result.text).toMatch(/^نأسف لسماع ذلك/);
+    // The complaint reaches the team on the same ticket, with the earlier request kept.
+    expect(result.attentionSummary).toContain('مشكلة');expect(result.attentionSummary).toContain('Customer asked for a call');expect(result.text).toContain('تفاصيل المشكلة');
   });
   it('presents approved English schedules in Arabic without changing times',()=>{
     expect(arabicSchedule(btcHours)).toBe('يوميًا من 12:00 ظهرًا إلى 8:30 مساءً، ما عدا الجمعة من 2:00 مساءً إلى 8:30 مساءً.');

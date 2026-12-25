@@ -1,5 +1,6 @@
 import type {MessageContext} from '../messaging/types';
 import {normalizeIntent} from './branch-scope';
+import {withoutNegatedProducts} from './branch-dialogue';
 import {customerLanguage} from './language';
 import {isProductDifferenceFollowUp} from './product-explanation';
 
@@ -11,7 +12,7 @@ export const productPrompt=(text:string)=>{
   return /(?:\bjewel(?:ry|lery)\b|مجوهرات).{0,100}(?:\bbtc\b|\bbullion\b|سبائك)|(?:\bbtc\b|\bbullion\b|سبائك).{0,100}(?:\bjewel(?:ry|lery)\b|مجوهرات)/.test(normalized);
 };
 function selectedProduct(text:string):'jewelry'|'btc'|null {
-  const normalized=normalizeIntent(text);
+  const normalized=withoutNegatedProducts(text);
   const jewelry=/\bjewel(?:ry|lery)\b|\bdiamonds?\b|مجوهرات|الماس/.test(normalized);
   const btc=/\bbtc\b|\bbullion\b|\bgold bars?\b|سبائك|سبيكه/.test(normalized);
   if(jewelry===btc)return null;
@@ -27,7 +28,7 @@ const choiceFiller=new Set(['no','nope','لا','لأ','i','m','am','want','need'
  */
 export function bareProductChoice(text:string):'jewelry'|'btc'|null {
   const product=selectedProduct(text);if(!product)return null;
-  const tokens=normalizeIntent(text).replace(/\bgold bars?\b/g,' btc ').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const tokens=withoutNegatedProducts(text).replace(/\bgold bars?\b/g,' btc ').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   return tokens.every(token=>productTokens.has(token)||choiceFiller.has(token))?product:null;
 }
 export function isProductChoiceContinuation(context:MessageContext){

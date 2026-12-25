@@ -1,9 +1,9 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
 import {branchName} from './branch-names';
 import type {MessageContext} from '../messaging/types';
-import {activeBranchRecord,branchData,orderedBranchSources,productIntent,sourceRef} from './branch-dialogue';
-import {normalizeIntent} from './branch-scope';
-import {arabicSchedule,replyLanguage} from './language';
+import {activeBranchRecord,branchData,currentBranch,maintenancePattern,orderedBranchSources,productIntent,sourceRef} from './branch-dialogue';
+import {matchingBranches,normalizeIntent} from './branch-scope';
+import {arabicSchedule,customerLanguage,replyLanguage} from './language';
 import {isRepairEnquiry,repairBranchCatalog,repairBranchRecords} from './repair-faq';
 import {btcBranchRecords,btcCatalog} from './btc-branches';
 
@@ -16,9 +16,13 @@ const dayPatterns=[
   /^(?:wednesday|wed|الاربعاء)(?=\s|$|:)/,/^(?:thursday|thu|الخميس)(?=\s|$|:)/,/^(?:friday|fri|الجمعه)(?=\s|$|:)/,/^(?:saturday|sat|السبت)(?=\s|$|:)/,
 ];
 
+const openWords='(?:فاتح|مفتوح|شغال)(?:ه|ين)?',nowWords='(?:دلوقتي|دلوقت|حاليا|الان|اليوم|النهارده|انهارده|انهاردا|النهاردا)';
+const arabicOpenNow=new RegExp(`(?<![\\p{L}])${openWords}(?![\\p{L}]).{0,25}${nowWords}|${nowWords}.{0,25}(?<![\\p{L}])${openWords}(?![\\p{L}])`,'u');
+/** "Is it open now / today?" for a branch or a service. */
 export function asksIfBranchOpenNow(text:string){
   const value=normalizeIntent(text);
-  return /\b(?:open|opened)\s+(?:right\s+)?now\b|\bcurrently\s+open\b|\b(?:is|are)\b.{0,70}\bopen(?:ed)?\s+(?:right\s+)?(?:now|today)\b|(?:فاتح|فاتحين|مفتوح|مفتوحين|شغال|شغالين).{0,25}(?:دلوقتي|حاليا|الان|الآن)|(?:دلوقتي|حاليا|الان|الآن).{0,25}(?:فاتح|فاتحين|مفتوح|مفتوحين|شغال|شغالين)/.test(value);
+  if(arabicOpenNow.test(value))return true;
+  return /\b(?:open|opened)\s+(?:right\s+)?now\b|\bcurrently\s+open\b|\b(?:is|are)\b.{0,70}\bopen(?:ed)?\s+(?:right\s+)?(?:now|today)\b/.test(value);
 }
 
 function dayAt(value:string){
@@ -102,9 +106,48 @@ function statusText(name:string,schedule:Schedule,now:Date,ar:boolean){
   return ar?`للأسف، فرع ${name} مغلق الآن، وسيفتح مجددًا ${label}. يسعدنا رؤيتك هناك.`:`Unfortunately, ${name} is closed now. It will reopen ${label}. We can’t wait to see you there.`;
 }
 
+/**
+ * The direct answer to "is maintenance / are you open today?" when no single
+ * branch is meant: shown above the hours when every branch gives the same answer.
+ */
+export function serviceOpenLead(context:MessageContext,sources:KnowledgeSource[],service:'btc'|'maintenance'|'jewelry'|null,now=new Date()):string {
+  if(!asksIfBranchOpenNow(context.text??''))return '';
+  const btc=service==='btc'?btcCatalog(sources):null;
+  const hours=service==='maintenance'?(repairBranchCatalog(sources)?.entries??[]).map(entry=>entry.hours??'')
+    :service==='btc'?(btc?.entries??[]).map(entry=>entry.hours??btc?.hours.join(' ')??'')
+      :sources.flatMap(source=>{const value=branchData(source);return value?[value.hours??'']:[];});
+  if(!hours.length||hours.some(value=>!value.trim()))return '';
+  const schedules=[...new Set(hours.map(value=>value.trim()))].map(parseWorkingHours);
+  const {day,minutes}=egyptTime(now);
+  const states=schedules.map(schedule=>{
+    const today=schedule?.get(day);if(!today)return null;
+    if(!today.length)return {state:'off',open:0,close:0};
+    const active=today.find(period=>period.open<=minutes&&(period.close>minutes||period.close<=period.open));
+    if(active)return {state:'open',...active};
+    const later=today.find(period=>period.open>minutes);
+    return later?{state:'later',...later}:{state:'closed',...today.at(-1)!};
+  });
+  const first=states[0];
+  if(!first||states.some(item=>item?.state!==first.state))return '';
+  const same=states.every(item=>item!.open===first.open&&item!.close===first.close),ar=customerLanguage(context)==='ar';
+  const open=timeText(first.open,ar),close=timeText(first.close,ar);
+  if(ar){
+    const name=service==='maintenance'?'خدمة الصيانة':service==='btc'?'خدمة منتجات BTC':'فروعنا';
+    return first.state==='open'?`أيوه، ${name} مفتوحة الآن${same?` حتى الساعة ${close}`:''}.`
+      :first.state==='later'?`أيوه، ${name} مفتوحة اليوم${same?` من ${open} إلى ${close}`:''}، لكنها لم تفتح بعد.`
+        :first.state==='closed'?`${name} مفتوحة اليوم لكنها أغلقت${same?` الساعة ${close}`:' الآن'}.`:`لا، ${name} مغلقة اليوم (${dayNamesAr[day]}).`;
+  }
+  const name=service==='maintenance'?'our maintenance service is':service==='btc'?'our BTC service is':'our branches are';
+  const start=`${name[0].toUpperCase()}${name.slice(1)}`;
+  return first.state==='open'?`Yes, ${name} open now${same?` until ${close}`:''}.`
+    :first.state==='later'?`Yes, ${name} open today${same?` from ${open} to ${close}`:''}, but not open yet.`
+      :first.state==='closed'?`${start} closed for today${same?` since ${close}`:''}.`:`No, ${name} closed today (${dayNames[day]}).`;
+}
 function recentRepairContext(context:MessageContext){
   return isRepairEnquiry(context.text??'')||(context.history??[]).slice(-4).some(message=>/maintenance branches and working hours|فروع الصيانه ومواعيد العمل/.test(normalizeIntent(message.content)));
 }
+/** Wording that asks about all branches rather than the one being discussed. */
+export const pluralBranches=/\bbranches\b|فروع|افرع|فاتحين|مفتوحين|شغالين/;
 /** Answer live open/closed questions using Africa/Cairo time and an approved per-branch schedule. */
 export function branchOpenNowReply(context:MessageContext,sources:KnowledgeSource[],now=new Date(),originalText=context.text??''):AgentDecision|null {
   if(!asksIfBranchOpenNow(originalText))return null;
@@ -112,6 +155,9 @@ export function branchOpenNowReply(context:MessageContext,sources:KnowledgeSourc
   // rewrite can carry a stale branch label, while the latest detail reply may
   // have moved the customer to a different numbered selection.
   const originalContext={...context,text:originalText};
+  // "Is the workshop open today?" is about the service, unless a branch is named or being discussed.
+  if((maintenancePattern.test(normalizeIntent(originalText))||pluralBranches.test(normalizeIntent(originalText)))
+    &&!matchingBranches(originalText,sources).length&&!currentBranch(originalContext,sources))return null;
   const branch=activeBranchRecord(originalContext,sources)??activeBranchRecord(context,sources);if(!branch)return null;
   const value=branchData(branch) as unknown as {name?:string;hours?:string;btcEnabled?:boolean;btcHours?:string;maintenanceEnabled?:boolean;maintenanceHours?:string}|null;
   if(!value?.name)return null;

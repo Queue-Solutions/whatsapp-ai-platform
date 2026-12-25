@@ -1,11 +1,11 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
 import {branchName,branchSeparator,branchTitle} from './branch-names';
 import type {MessageContext} from '../messaging/types';
-import {branchData,productIntent,productQuestion,sourceRef,orderedBranchSources,numberedBranchLines} from './branch-dialogue';
+import {branchData,currentBranch,productIntent,productQuestion,sourceRef,orderedBranchSources,numberedBranchLines} from './branch-dialogue';
 import {btcCatalog,btcBranchRecords} from './btc-branches';
-import {nearestIntent,normalizeIntent,locationWords,branchMatches} from './branch-scope';
+import {nearestIntent,normalizeIntent,locationWords,branchMatches,matchingBranches} from './branch-scope';
 import {distanceKm,point,coordinates,type LocationResolver} from './branch-location';
-import {replyLanguage} from './language';
+import {customerLanguage,replyLanguage} from './language';
 import {bareProductChoice,productPrompt} from './conversation-context';
 import {knowledgeGap} from './knowledge-gap';
 import {continuesRepairService,repairBranchCatalog,repairBranchRecords} from './repair-faq';
@@ -160,6 +160,43 @@ export function continuesNearestBranch(context:MessageContext){
   const {answeringArea,answeringProduct}=continuation(context);
   return answeringArea||answeringProduct||(continuesRepairService(context)&&nearestIntent(context));
 }
+/** The location the customer shared most recently in this conversation. */
+function lastSharedLocation(context:MessageContext){
+  return [...(context.history??[])].reverse().find(message=>message.role==='user'&&message.content.startsWith('geo:'))?.content??'';
+}
+/** "I already sent you my location" */
+function alreadySharedLocation(text:string){
+  const t=normalizeIntent(text);
+  return /لوكيشن|موقعي|الموقع|مكاني|\b(?:location|pin)\b/.test(t)&&/باعت|بعت|ارسلت|شيرت|\b(?:sent|shared|send it|gave)\b/.test(t);
+}
+const distanceQuestion=/يبعد|بتبعد|بعيد(?:ه)?\s+(?:عن|عني|علي)|المسافه|\bhow far\b|\bdistance\b|\bfar from\b/;
+/** "How far is the City Stars branch from me?": the distance to that one branch. */
+export async function branchDistanceReply(context:MessageContext,sources:KnowledgeSource[],locations:LocationResolver,originHint?:SemanticOrigin|null,options:{deferUnresolved?:boolean}={}):Promise<AgentDecision|null>{
+  const text=context.text??'',history=context.history??[],current=context.type==='location'||!!coordinates(text);
+  // A location sent in answer to our own question continues the earlier distance question.
+  const lastAssistant=history.at(-1)?.role==='assistant'?history.at(-1)!.content:'';
+  const question=current||alreadySharedLocation(text)?areaPrompt.test(lastAssistant)?history.at(-2)?.content??'':'':text;
+  // "A branch not far from me" asks for the nearest one instead.
+  if(!distanceQuestion.test(normalizeIntent(question))||/(?:مش|غير)\s+بعيد|\bnot (?:too )?far\b/.test(normalizeIntent(question)))return null;
+  const named=matchingBranches(question,sources),branch=named.length===1?named[0]:named.length?null:currentBranch(context,sources);
+  const value=branch&&branchData(branch);if(!value)return null;
+  const target=point(value.latitude,value.longitude)??await locations.pin(value.mapsUrl??'');if(!target)return null;
+  const ar=customerLanguage(context)==='ar',name=branchName(value,ar);
+  const typed=current?'':groundedSemanticOrigin([text],originHint);
+  // A typed place that is the branch's own area is the branch, not where the customer is.
+  const place=typed&&!matchingBranches(typed,[branch]).length?semanticCentre(originHint,[target],typed):null;
+  const shared=current?coordinates(text):place?null:coordinates(lastSharedLocation(context));
+  const origin=shared??place;
+  if(!origin)return options.deferUnresolved?null:{action:'clarify',reason:'nearest_branch_location',sources:[],text:ar
+    ?`علشان أحسب لك المسافة إلى ${name}، ابعت موقعك عبر واتساب أو رابط دبوس Google Maps.`
+    :`To work out how far ${name} is, please share your WhatsApp location or a Google Maps pin.`};
+  const km=distanceKm(origin,target),distance=km<1?(ar?'أقل من 1 كم':'less than 1 km'):`${ar?'حوالي':'about'} ${km.toFixed(1)} ${ar?'كم':'km'}`;
+  const from=place?(ar?`عن ${place.label}`:`from ${place.label}`):ar?'عن موقعك':'from your location';
+  return {action:'answer',reason:'approved_knowledge',sources:[sourceRef(branch)],text:[
+    ar?`${name} يبعد ${distance} ${from}، بخط مستقيم وليس مسافة الطريق.`:`${name} is ${distance} ${from}, in a straight line rather than by road.`,
+    value.mapsUrl?.trim()?`${ar?'رابط الموقع':'Location link'}:\n${value.mapsUrl.trim()}`:'',
+  ].filter(Boolean).join('\n\n')};
+}
 export interface NearestOptions {
   /** The semantic classifier identified a nearest-branch request. */
   classified?:boolean;
@@ -180,15 +217,17 @@ export async function nearestBranchReply(context:MessageContext,sources:Knowledg
   // The origin, most specific first: a pin or link now, a classifier origin
   // grounded in the customer's own words, the area typed now, then the place
   // named in the original request this message continues.
-  const semantic=native?'':groundedSemanticOrigin([text,...pending],originHint);
-  let query=native?text:semantic||(answeringArea?areaReply(text):inlineArea(text));
+  const resent=!native&&alreadySharedLocation(text)?lastSharedLocation(context):'';
+  const semantic=native||resent?'':groundedSemanticOrigin([text,...pending],originHint);
+  let query=native?text:resent||semantic||(answeringArea?areaReply(text):inlineArea(text));
   for(const turn of pending){
     if(query)break;
     query=turn.startsWith('geo:')?turn:inlineArea(turn);
   }
   if(!query){
     const known=history.slice(-4).filter(m=>m.role==='user').reverse().find(m=>/^(?:i(?:'m| am)|انا)\s+(?:in|from|في|من)\s+/i.test(m.content));
-    if(known)query=inlineArea(known.content);
+    // Otherwise the location shared earlier in this conversation still applies.
+    query=(known?inlineArea(known.content):'')||lastSharedLocation(context);
   }
   if(!query)return clarify(ar
     ?`في أي مدينة أو منطقة تتواجد؟ يمكنك أيضًا إرسال موقعك عبر واتساب أو رابط دبوس Google Maps لتحديد أقرب فرع ${product==='btc'?'لخدمة BTC':'للمجوهرات'}.`

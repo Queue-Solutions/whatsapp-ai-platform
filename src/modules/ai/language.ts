@@ -14,18 +14,23 @@ export function replyLanguage(text: string): 'en'|'ar' {
 }
 
 const hasLanguageEvidence=(text:string)=>/[ء-ي٠-٩]|[a-z]{2,}/i.test(text.replace(/^geo:\S+$/,''));
+// Names and service terms that Arabic-speaking customers also type in Latin letters.
+const sharedLatinTerms=/\b(?:btc|bullion|gold|jewel(?:ry|lery)|diamonds?|solitaire|tennis|bracelet|ring|coins?|bars?|maintenance|technical care|repair|workshop|location|whatsapp|instagram|insta|facebook|online|website|visa|ok|okay|iram|tjh|korba|zia|nox|arkan|mivida|city stars?|maadi|alex(?:andria)?|mansoura|kawthar|senzo|kempinski|mall|branch)\b/gi;
+/** A short message made only of such terms ("btc", "technical care") does not show which language to answer in. */
+const isLanguageNeutral=(text:string)=>!/[ء-ي]/.test(text)&&text.trim().split(/\s+/).length<=3&&!/[a-z]{2,}/i.test(text.replace(sharedLatinTerms,' '));
 
 /**
  * The customer's conversation language. The strategy pins this once from the
  * customer's own wording, so internal rewrites (classifier queries that add
  * Latin branch names) can never switch an Arabic conversation to English.
  * A digits-only reply, location pin or media message inherits the language of
- * the customer's most recent worded message.
+ * the customer's most recent worded message, and so does a short reply made only
+ * of product or service terms ("btc", "technical care").
  */
 export function customerLanguage(context:Pick<MessageContext,'text'|'history'>&{language?:'ar'|'en'}):'ar'|'en' {
   if(context.language)return context.language;
   const turns=[context.text??'',...[...(context.history??[])].reverse().filter(message=>message.role==='user').map(message=>message.content)];
-  const worded=turns.find(hasLanguageEvidence);
+  const worded=turns.find(text=>hasLanguageEvidence(text)&&!isLanguageNeutral(text))??turns.find(hasLanguageEvidence);
   if(worded!==undefined)return replyLanguage(worded);
   const assistant=[...(context.history??[])].reverse().find(message=>message.role==='assistant'&&hasLanguageEvidence(message.content));
   return replyLanguage(assistant?.content??context.text??'');

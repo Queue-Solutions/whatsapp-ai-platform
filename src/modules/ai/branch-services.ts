@@ -1,7 +1,7 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
 import {branchName} from './branch-names';
 import type {MessageContext} from '../messaging/types';
-import {activeBranchRecord,branchData,sourceRef} from './branch-dialogue';
+import {activeBranchRecord,branchData,maintenancePattern as maintenance,sourceRef} from './branch-dialogue';
 import {matchingBranches,normalizeIntent} from './branch-scope';
 import {customerLanguage} from './language';
 
@@ -9,7 +9,6 @@ type ServiceBranch={name?:string;btcEnabled?:boolean;maintenanceEnabled?:boolean
 
 const btc=/\bbtc\b|\bbullion\b|سبائك|سبيكه/;
 const jewelry=/\bjewel(?:ry|lery)\b|مجوهرات|مشغولات/;
-const maintenance=/\b(?:maintenance|repair|repairs)\b|صيانه|تصليح/;
 const allServices=/\b(?:which|what) services\b|\bservices (?:does|do|are)\b|(?:ايه|ما هي) الخدمات|الخدمات (?:المتاحه|الموجوده)/;
 const contrast=/\b(?:only|also|both|or|as well|too)\b|(?:بس|فقط|كمان|ايضا|أيضا|ولا|الاتنين|الاثنين|كلاهما)/;
 const standaloneBoth=/^(?:both|all|الاتنين|الاثنين|كلاهما)[.!،,؟? ]*$/;

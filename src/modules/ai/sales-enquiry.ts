@@ -1,6 +1,6 @@
 import type {AgentDecision,KnowledgeSource} from './contracts';
 import type {MessageContext} from '../messaging/types';
-import {branchData,displayedBranchSelection,explicitProduct,numberedBranchLines,orderedBranchSources,productIntent,sourceRef} from './branch-dialogue';
+import {branchData,currentBranch,displayedBranchSelection,explicitProduct,numberedBranchLines,orderedBranchSources,productIntent,sourceRef} from './branch-dialogue';
 import {branchName,branchTitle,plainNames} from './branch-names';
 import {matchingBranches,normalizeIntent} from './branch-scope';
 import {btcBranchRecords,btcCatalog} from './btc-branches';
@@ -22,7 +22,8 @@ const ADVISOR={ar:'مسؤول المبيعات',en:'sales advisor'};
 
 type Product='btc'|'jewelry'|null;
 function productFor(context:MessageContext):Product {
-  return explicitProduct(context.text??'')??productIntent(context);
+  // Only the recent turns: an old BTC question must not turn today's price question into a BTC one.
+  return explicitProduct(context.text??'')??productIntent({...context,history:(context.history??[]).slice(-8)});
 }
 /** Branches offering the product: BTC-enabled branches for BTC, every branch otherwise. */
 function salesBranches(sources:KnowledgeSource[],product:Product){
@@ -120,6 +121,9 @@ function salesLead(context:MessageContext,topic:SalesTopic,question:string,branc
 export function salesEnquiryReply(context:MessageContext,sources:KnowledgeSource[],topic:SalesTopic,options:{explain?:boolean}={}):AgentDecision {
   const named=orderedBranchSources(matchingBranches(context.text??'',salesBranches(sources,productFor(context))));
   if(named.length===1&&!options.explain)return salesLead(context,topic,(context.text??'').trim(),named[0]);
+  // "Price also?" right after one branch's details is about that branch.
+  const discussed=named.length||options.explain?null:currentBranch(context,sources);
+  if(discussed&&salesBranches(sources,productFor(context)).some(source=>source.id===discussed.id))return salesLead(context,topic,(context.text??'').trim(),discussed);
   return salesPrompt(context,sources,topic,options);
 }
 

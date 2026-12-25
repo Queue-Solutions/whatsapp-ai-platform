@@ -1,11 +1,11 @@
-import {continuesNearestBranch,nearestBranchReply} from './nearest-branch';
+import {branchDistanceReply,continuesNearestBranch,nearestBranchReply} from './nearest-branch';
 import {plainNames,protectBranchNames} from './branch-names';
 import {GeoLocations,type LocationResolver} from './branch-location';
 import {btcBranchReply,btcCatalog,btcBranchRecords} from './btc-branches';
 import {technicalFailure,recoverableFailure,RECOVERY_FALLBACK_REASON} from './recovery';
 import {hasUnsupportedLink,offeredLinks} from './approved-links';
 import {surveyThanks} from '../surveys/survey';
-import {explicitProduct,needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext,selectionNumber} from './branch-dialogue';
+import {explicitProduct,needsProductQuestion,productQuestion,renderBranchAnswer,directBranchDetail,directJewelryDirectory,productIntent,bullionPattern,displayedBranchSelection,directoryService,latestServiceContext,selectionNumber,branchData,currentBranch,maintenancePattern} from './branch-dialogue';
 import {resolveContinuation,isProductChoiceContinuation,isShortAcceptance} from './conversation-context';
 import {unsolicitedBranches,scopeClarification,branchScope,normalizeIntent,matchingBranches} from './branch-scope';
 import { detectAttention, summarizeAttention } from './attention-detection';
@@ -19,13 +19,13 @@ import { selectKnowledge, selectReturnsKnowledge } from './knowledge-selection';
 import { knowledgeGap } from './knowledge-gap';
 import { activeFollowUpReply, beginFollowUp, continueFollowUp, isCareerEnquiry, repeatFollowUp } from './follow-up';
 import {careerFaqReply} from './career-faq';
-import {repairFaqReply,repairBranchCatalog,repairBranchRecords} from './repair-faq';
+import {continuesRepairService,repairFaqReply,repairBranchCatalog,repairBranchRecords} from './repair-faq';
 import {directPriceQuestion,asksWhyNoPrice} from './pricing';
 import {salesEnquiryReply,salesSelectionReply,withTicketBranch} from './sales-enquiry';
 import { formatReply, formatBusinessReply, formatBranchReply } from './reply-format';
 import { buildRequest, ModelFailure, type ModelProvider } from './openai';
 import {buildIntentRequest,catalogFingerprint,contextForIntent,isStoredIntentDecision,validatedContactName,type IntentDecision,type StoredIntentDecision} from './intent-classification';
-import {branchOpenNowReply} from './branch-hours';
+import {branchOpenNowReply,pluralBranches,serviceOpenLead} from './branch-hours';
 import {branchServicesReply} from './branch-services';
 import {isProductDifferenceFollowUp} from './product-explanation';
 import {sharedBranchDetailReply} from './shared-branch-detail';
@@ -129,6 +129,19 @@ function repeatsLastReply(context:MessageContext,decision:AgentDecision){
   const last=[...(context.history??[])].reverse().find(message=>message.role==='assistant')?.content??'';
   return !!last.trim()&&comparable(last)===comparable(decision.text);
 }
+/**
+ * A detail question without a branch name ("is the branch open?", "مواعيده
+ * ايه؟") right after one branch's details means that branch. The classifier
+ * sometimes leaves it out, or labels every branch.
+ */
+function withDiscussedBranch(context:MessageContext,decision:IntentDecision,sources:KnowledgeSource[]):IntentDecision {
+  if(decision.intent!=='branch'||decision.branchMode!=='detail')return decision;
+  const text=normalizeIntent(context.text??''),branches=sources.filter(source=>branchData(source));
+  const everyBranch=branches.length>1&&branches.every(source=>decision.branchLabels.includes(source.label));
+  if(decision.branchLabels.length&&!everyBranch)return decision;
+  const discussed=!pluralBranches.test(text)&&!maintenancePattern.test(text)&&!matchingBranches(context.text??'',sources).length?currentBranch(context,sources):null;
+  return {...decision,branchLabels:discussed?[discussed.label]:[]};
+}
 export class GroundedStrategy implements ReplyStrategy {
   constructor(private loadSources: SourceLoader, private ledger: UsageLedger, private provider: ModelProvider,
     private purpose: 'whatsapp'|'acceptance' = 'whatsapp', private locations:LocationResolver=defaultLocations,
@@ -165,6 +178,11 @@ export class GroundedStrategy implements ReplyStrategy {
     return {...followUp,text:followUp.reason.startsWith('social_')?formatReply(followUp.text):formatBusinessReply(followUp.text),
       ...(followUp.attentionSummary?{attentionSummary:formatReply(followUp.attentionSummary)}: {})};
   }
+  /** Answers "is it open today?" above the hours it is asked about. */
+  private withOpenLead(context:MessageContext,decision:AgentDecision,sources:KnowledgeSource[],service:'btc'|'maintenance'|'jewelry'|null):AgentDecision {
+    const lead=decision.action==='answer'?serviceOpenLead(context,sources,service,this.clock()):'';
+    return lead?{...decision,text:`${lead}\n\n${decision.text}`}:decision;
+  }
   /** A sales ticket while another ticket is open keeps the open one instead of replacing it. */
   private salesTicket(context:MessageContext,decision:AgentDecision):AgentDecision {
     if(decision.action!=='handoff'||!['ready','declined'].includes(context.followUp?.state??''))return decision;
@@ -200,9 +218,10 @@ export class GroundedStrategy implements ReplyStrategy {
   private async generate(context: MessageContext, recoveryReason?:string, recoveryAttempt=0, fresh=false): Promise<AgentDecision> {
     if (context.eligible === false) return fallback(context, 'ineligible', 'suppress');
     const careerIntent=isCareerEnquiry(context.text??'');
-    // Reactions and stickers are acknowledgements, not questions: stay quiet
-    // instead of answering an emoji with a "no confirmed information" reply.
-    if (['reaction','sticker'].includes(context.type)) return {text:'',action:'suppress',reason:'non_verbal_message',sources:[]};
+    // Reactions and stickers are acknowledgements, not questions, and WhatsApp
+    // reports an edited or deleted message as its own event: stay quiet instead
+    // of answering them with a "no confirmed information" reply.
+    if (['reaction','sticker','edit','revoke'].includes(context.type)) return {text:'',action:'suppress',reason:'non_verbal_message',sources:[]};
     // A tapped survey rating gets a thank-you that fits the score. Any other
     // tapped option (an old or repeated survey tap) needs no reply.
     if (context.type==='interactive') return context.surveyRating
@@ -266,6 +285,9 @@ export class GroundedStrategy implements ReplyStrategy {
     // otherwise a one-word "jewelry" answer incorrectly expands into every branch.
     // When the place cannot be resolved locally, defer to the semantic pass
     // below (it may correct spelling or locate a wider region) before asking.
+    if(!knowledgeUnavailable&&!fresh){
+      const distance=await branchDistanceReply(context,sources,this.locations,null,{deferUnresolved:!!this.provider.classifyIntent});if(distance)return distance;
+    }
     const nearestContinuation=!knowledgeUnavailable&&continuesNearestBranch(context);
     if(nearestContinuation&&!fresh){
       const contextualNearest=await nearestBranchReply(context,sources,this.locations,null,null,{deferUnresolved:!!this.provider.classifyIntent});
@@ -291,12 +313,17 @@ export class GroundedStrategy implements ReplyStrategy {
     // Do not let an advisory classifier reinterpret “what is BTC?” as online
     // shopping or a branch-directory request.
     const classified=isProductDifferenceFollowUp(context)?null:await this.classifyIntent(context,sources);
-    const useClassification=classified&&classified.confidence>=0.6?classified:null;
+    const useClassification=classified&&classified.confidence>=0.6?withDiscussedBranch(context,classified,sources):null;
     const routed=useClassification?contextForIntent(context,useClassification,sources):context;
     const classifiedProduct=explicitProduct(context.text??'')??(useClassification?.product==='btc'||useClassification?.product==='jewelry'?useClassification.product:null);
     const classifiedNearest=useClassification?.intent==='nearest_branch';
     const classifiedOrigin=classifiedNearest
       ?{evidence:useClassification.originEvidence,query:useClassification.originQuery,latitude:useClassification.originLatitude,longitude:useClassification.originLongitude}:null;
+    if(!knowledgeUnavailable&&!fresh){
+      const distance=await branchDistanceReply(context,sources,this.locations,useClassification
+        ?{evidence:useClassification.originEvidence,query:useClassification.originQuery,latitude:useClassification.originLatitude,longitude:useClassification.originLongitude}:null);
+      if(distance)return distance;
+    }
     // The customer is answering our own nearest-branch question. Finish that
     // request with the semantic origin unless the classifier confidently found
     // a different purpose (for example asking for a person instead).
@@ -345,9 +372,11 @@ export class GroundedStrategy implements ReplyStrategy {
     // unclear, while broad but valid questions are no longer blocked from their FAQ.
     // A detail question without a branch: answer it when the detail is shared
     // by the branches offering that service, and ask which branch otherwise.
-    if(useClassification?.intent==='branch'&&useClassification.branchMode==='detail'&&!useClassification.branchLabels.length){
-      const shared=knowledgeUnavailable?null:sharedBranchDetailReply(context,sources,useClassification.branchDetail,classifiedProduct??latestServiceContext(context));
-      return shared??scopeClarification(context,true);
+    const asksMaintenance=maintenancePattern.test(normalizeIntent(context.text??''));
+    if(useClassification?.intent==='branch'&&useClassification.branchMode==='detail'&&!useClassification.branchLabels.length&&!asksMaintenance){
+      const service=continuesRepairService(context)&&!explicitProduct(context.text??'')?'maintenance':classifiedProduct??latestServiceContext(context);
+      const shared=knowledgeUnavailable?null:sharedBranchDetailReply(context,sources,useClassification.branchDetail,service);
+      return shared?this.withOpenLead(context,shared,sources,service):scopeClarification(context,true);
     }
     if(!useClassification){
       const attention=detectAttention(context.text);
@@ -363,12 +392,12 @@ export class GroundedStrategy implements ReplyStrategy {
     // previous message: the model then answers the new question directly.
     if(!fresh){
       const openNow=branchOpenNowReply(routed,available,this.clock(),context.text);if(openNow)return openNow;
-      const repair=repairFaqReply(context,available,useClassification?.intent==='repair');if(repair)return repair;
+      const repair=repairFaqReply(context,available,useClassification?.intent==='repair');if(repair)return this.withOpenLead(context,repair,available,'maintenance');
       const links=offeredLinks(context,available,useClassification?.intent==='online_links');if(links)return links;
       // "Which branches?" right after a maintenance question means maintenance
       // branches, even when an older turn mentioned BTC or jewelry.
       if(branchScope(routed,available)==='directory'&&latestServiceContext(context)==='maintenance'&&useClassification?.intent!=='nearest_branch'
-        &&!matchingBranches(context.text??'',available).length){
+        &&(continuesRepairService(context)||!matchingBranches(context.text??'',available).length)){
         const maintenance=repairFaqReply(routed,available,true);if(maintenance)return maintenance;
       }
       if(needsProductQuestion(routed,available))return productQuestion(context);
@@ -378,7 +407,9 @@ export class GroundedStrategy implements ReplyStrategy {
       // Preserve the customer's current area wording. Product intent can still be
       // inherited from history, while a classifier rewrite must not broaden a
       // Tagamo3/New Cairo request back into the complete BTC directory.
-      const btcReply=btcBranchReply(routed,available,{availability:useClassification?.intent==='product_enquiry'});if(btcReply)return btcReply;
+      const btcReply=btcBranchReply(routed,available,{availability:useClassification?.intent==='product_enquiry',original:context.text});if(btcReply)return btcReply;
+      // A particular coin or bar ("stitch coin 8 gm") is confirmed by the branch, like any other piece.
+      if(useClassification?.intent==='product_enquiry')return this.salesTicket(context,salesEnquiryReply(context,available,'availability'));
       const branchDirectory=directJewelryDirectory(routed,available);if(branchDirectory)return branchDirectory;
       const branchDetail=directBranchDetail(routed,available);if(branchDetail)return branchDetail;
     }
